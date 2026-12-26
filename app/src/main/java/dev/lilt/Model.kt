@@ -1,0 +1,31 @@
+package dev.lilt
+
+data class Feed(val url: String, val name: String, val topic: String, val followed: Boolean = false)
+
+data class Story(
+    val id: String,
+    val feedUrl: String,
+    val title: String,
+    val link: String,
+    val summary: String = "",
+    val html: String = "",
+    val image: String? = null,
+    val author: String = "",
+    val published: Long = 0L,
+    val readAt: Long = 0L,
+    val saved: Boolean = false,
+    val dismissed: Boolean = false,
+    val progress: Float = 0f
+)
+
+data class Parsed(val name: String, val stories: List<Story>)
+data class Pick(val story: Story, val reason: String)
+
+enum class Paper { Auto, Day, Sepia, Night }
+
+data class Reading(
+    val size: Int = 20,
+    val serif: Boolean = true,
+    val spacious: Boolean = false,
+    val paper: Paper = Paper.Auto
+)
