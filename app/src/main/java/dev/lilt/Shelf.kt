@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.jsoup.Jsoup
 import java.io.IOException
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 enum class Section(val glyph: String) {
     Inbox("book-open"), Discover("compass"), Saved("bookmark"), Feeds("rss")
@@ -55,6 +56,28 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         private set
     var expanded by mutableStateOf(false)
         private set
+    var threadId by mutableStateOf<String?>(null)
+        private set
+    var feedRevision by mutableIntStateOf(0)
+        private set
+    private val conversations = object : LinkedHashMap<String, Deferred<Discussion>>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Deferred<Discussion>>?) = size > 8
+    }
+
+    // Survive closing the sheet or rotating the screen without repeating the API request.
+    suspend fun discussion(id: String): Discussion {
+        val call = conversations[id]?.takeUnless { it.isCancelled }
+            ?: viewModelScope.async(Dispatchers.IO) { readDiscussion(id) }.also { conversations[id] = it }
+        return call.await()
+    }
+
+    suspend fun social(): List<Coverage> {
+        val subscriptions = inbox
+        return withContext(Dispatchers.IO) {
+            archive.coverage(subscriptions) { ensureActive() }
+        }
+    }
+
     var picks by mutableStateOf<List<Pick>>(emptyList())
         private set
     var curating by mutableStateOf(false)
@@ -79,6 +102,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
             val rows = withContext(disk) { archive.stories() }
             if (before == revision) {
                 stories = rows
+                feedRevision++
                 return
             }
         }
@@ -153,6 +177,10 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         addError = null
         val url = runCatching { normalize(raw) }.getOrElse {
             addError = "Enter a public HTTPS feed or website address."
+            return
+        }
+        if (socialHost(url.toHttpUrl().host)) {
+            addError = "Lilt doesn’t poll social platforms. Find links in Discover → Social."
             return
         }
         adding = true
@@ -267,11 +295,15 @@ class Shelf(app: Application) : AndroidViewModel(app) {
 
     fun open(s: Story) {
         viewModelScope.launch {
-            val (html, full) = withContext(disk) { archive.body(s.id) }
+            val (html, full, thread) = withContext(disk) {
+                val content = archive.body(s.id) ?: return@withContext null
+                Triple(content.html, content.expanded, discussionId(s.link, content.original))
+            } ?: return@launch tell("This story is no longer cached.")
             val current = byId[s.id] ?: return@launch
             val now = System.currentTimeMillis()
             val updated = current.copy(readAt = now, openedAt = now)
             change(listOf(updated))
+            threadId = thread
             expanded = full
             article = updated.copy(html = html)
         }
@@ -308,7 +340,8 @@ class Shelf(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                if (article?.id == s.id) tell("Couldn’t fetch the article. Try Open original.")
+                if (article?.id == s.id) tell(if (e is ReadDeclined) e.message.orEmpty()
+                    else "Couldn’t fetch the article. Try Open original.")
             } finally {
                 fetchingText = null
             }

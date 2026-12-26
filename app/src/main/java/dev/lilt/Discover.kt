@@ -27,26 +27,29 @@ import kotlin.math.absoluteValue
 
 @Composable
 fun Discover(vm: Shelf) {
+    var social by rememberSaveable { mutableStateOf(false) }
     val pager = rememberPagerState { vm.picks.size }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var why by remember { mutableStateOf(false) }
     var dismissing by remember { mutableStateOf<Story?>(null) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(social) {
+        if (social) return@LaunchedEffect
         vm.enterDiscover()
         pager.requestScrollToPage(0)
         snapshotFlow { vm.picks.getOrNull(pager.settledPage)?.story?.id }.collect { id ->
             vm.currentPick = id
         }
     }
-    LaunchedEffect(vm.currentPick) {
-        vm.currentPick?.let { id ->
+    LaunchedEffect(vm.currentPick, social) {
+        if (!social) vm.currentPick?.let { id ->
             kotlinx.coroutines.delay(1200)
             vm.seen(id)
         }
     }
     Box(Modifier.fillMaxSize().background(dusk)) {
-        if (vm.picks.isNotEmpty()) {
+        if (social) SocialDeck(vm)
+        else if (vm.picks.isNotEmpty()) {
             VerticalPager(pager, Modifier.fillMaxSize(), key = { vm.picks[it].story.id },
                 beyondViewportPageCount = 1) { page ->
                 val pick = vm.picks[page]
@@ -152,18 +155,27 @@ fun Discover(vm: Shelf) {
         }
         Row(Modifier.statusBarsPadding().displayCutoutPadding().fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).clip(CircleShape).clickable { why = true }.heightIn(min = 48.dp)
-                .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("For you", fontFamily = Display, fontSize = 30.sp, color = cream,
-                    fontWeight = FontWeight.Medium, letterSpacing = (-.7).sp)
-                Spacer(Modifier.width(7.dp))
-                Glyph("chevron-down", cream, 17.dp)
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically) {
+                for (tab in listOf("For you", "Social")) {
+                    val active = social == (tab == "Social")
+                    val color by animateColorAsState(if (active) cream else cream.copy(.72f))
+                    Row(Modifier.heightIn(min = 48.dp).clip(CircleShape)
+                        .semantics { selected = active }
+                        .clickable(role = Role.Tab) { if (active) why = true else social = !social }
+                        .padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(tab, fontFamily = Display, fontSize = if (active) 28.sp else 22.sp, color = color,
+                            fontWeight = FontWeight.Medium, letterSpacing = (-.6).sp)
+                        if (active) Glyph("chevron-down", cream, 17.dp)
+                    }
+                }
             }
-            if (vm.curating) CircularProgressIndicator(Modifier.padding(13.dp).size(19.dp), color = coral, strokeWidth = 2.dp)
+            if (social) Round("rss", "Choose feeds", cream) { vm.section = Section.Feeds }
+            else if (vm.curating) CircularProgressIndicator(Modifier.padding(13.dp).size(19.dp), color = coral, strokeWidth = 2.dp)
             else Round("refresh-cw", "Refresh picks", cream) {
                 scope.launch { pager.scrollToPage(0); vm.enterDiscover(true) }
             }
-            if (vm.picks.isNotEmpty()) Round("eye-off", "Not interested", cream) {
+            if (!social && vm.picks.isNotEmpty()) Round("eye-off", "Not interested", cream) {
                 dismissing = vm.picks.getOrNull(pager.currentPage)?.story?.id?.let { vm.byId[it] }
             }
         }
@@ -176,9 +188,9 @@ fun Discover(vm: Shelf) {
             dismissButton = { TextButton({ dismissing = null }) { Text("Cancel") } })
     }
     if (why) AlertDialog(onDismissRequest = { why = false }, containerColor = sheet,
-        title = { Text("How Discover works", fontFamily = Display) },
+        title = { Text(if (social) "Links from your feeds" else "How Discover works", fontFamily = Display) },
         text = {
-            Text("Swipe through stories from feeds you don’t follow yet. Tap the heart to get more like a story. A like counts six times as much as an open, and a bookmark counts twice.\n\nUse the crossed-out eye for fewer like it. Lilt ranks stories on this phone using your reading and the feeds you follow.",
+            Text(if (social) "Lilt finds links to X and Reddit posts in feeds you follow. Stories linking to the same post appear together, with posts mentioned by several feeds first.\n\nThe headlines and images are from your feeds. Lilt doesn’t poll either social network. Open a post to visit the original site." else "Swipe through stories from feeds you don’t follow yet. Tap the heart to get more like a story. A like counts six times as much as an open, and a bookmark counts twice.\n\nUse the crossed-out eye for fewer like it. Lilt ranks stories on this phone using your reading and the feeds you follow.",
                 fontFamily = Sans, fontSize = 16.sp, lineHeight = 23.sp)
         }, confirmButton = { TextButton({ why = false }) { Text("Got it") } })
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -55,6 +56,7 @@ private fun colors(paper: Paper): ReaderPalette {
 @Composable
 fun Reader(
     story: Story, feed: Feed, reading: Reading, loading: Boolean, canExpand: Boolean,
+    threadId: String?, loadDiscussion: suspend (String) -> Discussion,
     onExpand: () -> Unit, onClose: () -> Unit, onSave: () -> Unit, onLike: () -> Unit, onUnread: () -> Unit,
     onReading: (Reading) -> Unit, onProgress: (Float) -> Unit, onFollow: () -> Unit
 ) = key(story.id) {
@@ -62,6 +64,10 @@ fun Reader(
     val palette = colors(reading.paper)
     ReaderBars(reading.paper)
     var options by remember { mutableStateOf(false) }
+    var conversation by rememberSaveable { mutableStateOf(false) }
+    if (conversation && threadId != null) {
+        ThreadSheet(threadId, reading, palette.page, palette.ink, palette.accent, loadDiscussion) { conversation = false }
+    }
     var more by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
@@ -145,8 +151,10 @@ fun Reader(
         })
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            ReaderPhoto(story, feed.topic, Modifier.widthIn(max = 800.dp).fillMaxWidth()
-                .heightIn(max = 390.dp).aspectRatio(1.68f))
+            if (threadId == null || story.image != null) {
+                ReaderPhoto(story, feed.topic, Modifier.widthIn(max = 800.dp).fillMaxWidth()
+                    .heightIn(max = 390.dp).aspectRatio(1.68f))
+            }
             Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 22.dp)) {
                 Row(Modifier.padding(top = 16.dp).heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(feed.topic.ifBlank { feed.name }.uppercase(), Modifier.weight(1f),
@@ -174,6 +182,10 @@ fun Reader(
                         }
                         Text(byline, Modifier.padding(top = 14.dp), color = palette.muted,
                             style = label(14).copy(fontWeight = FontWeight.Normal))
+                        if (threadId != null) {
+                            Spacer(Modifier.height(16.dp))
+                            Pill("Read HN discussion", palette, { conversation = true }, "messages")
+                        }
                         HorizontalDivider(Modifier.padding(vertical = 22.dp), color = palette.rule)
                         RichText(story, feed.topic, reading, palette.ink, palette.accent)
                     }

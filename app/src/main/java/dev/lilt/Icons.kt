@@ -8,6 +8,7 @@ internal fun glyphResource(name: String) = when (name) {
     "type" -> R.drawable.ic_type
     "share-2" -> R.drawable.ic_share_2
     "external-link" -> R.drawable.ic_external_link
+    "messages" -> R.drawable.ic_messages
     "mail" -> R.drawable.ic_mail
     "check" -> R.drawable.ic_check
     "plus" -> R.drawable.ic_plus

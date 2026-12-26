@@ -22,17 +22,43 @@ private fun publicTarget(url: okhttp3.HttpUrl) =
     url.isHttps && url.port == 443 && url.username.isBlank() && url.password.isBlank() &&
         url.host.contains('.') && url.host.any { it.isLetter() } && ':' !in url.host
 
+private lateinit var budget: ReadBudget
+private object Manual
+
 private val client = OkHttpClient.Builder()
     .connectTimeout(7, TimeUnit.SECONDS)
     .callTimeout(16, TimeUnit.SECONDS)
     .followRedirects(false)
+    .addNetworkInterceptor { chain ->
+        val response = chain.proceed(chain.request())
+        // Prevent OkHttp replaying a 503 immediately when a server sends Retry-After: 0.
+        if (response.code == 503 && response.header("Retry-After") == "0")
+            response.newBuilder().header("Retry-After", "1").build()
+        else response
+    }
     .addInterceptor { chain ->
         // Validate every hop *before* connecting, including publisher image redirects.
         var request = chain.request()
-        var hops = 0
+        val manual = request.tag() === Manual
+        val visited = mutableSetOf<String>()
+        val hosts = mutableSetOf<String>()
         while (true) {
-            if (!publicTarget(request.url) || hops++ > 6) throw IOException("Invalid HTTPS target")
+            val host = request.url.host.trimEnd('.')
+            if (!publicTarget(request.url) || socialHost(host) || !visited.add(request.url.toString()) ||
+                visited.size > (if (manual) 4 else 7)) throw IOException("Invalid HTTPS target")
+            if (manual) {
+                if (!canRequestArticle(request.url.toString())) throw ReadDeclined("Open the original on this site.")
+                if (hosts.add(host)) budget.begin(host, System.currentTimeMillis())
+            }
             val response = chain.proceed(request)
+            if (manual) {
+                try {
+                    budget.finish(host, response.code, response.header("Retry-After"), System.currentTimeMillis())
+                } catch (e: ReadDeclined) {
+                    response.close()
+                    throw e
+                }
+            }
             if (!response.isRedirect) return@addInterceptor response
             response.close()
             val next = response.header("Location")?.let(request.url::resolve)
@@ -50,7 +76,17 @@ private val client = OkHttpClient.Builder()
         }.ifEmpty { throw UnknownHostException("Public sites only") }
     }.build()
 
+private val manualClient = client.newBuilder().retryOnConnectionFailure(false).build()
+
 class LiltApp : Application(), SingletonImageLoader.Factory {
+    override fun onCreate() {
+        super.onCreate()
+        val pauses = getSharedPreferences("site-pauses", MODE_PRIVATE)
+        budget = ReadBudget({ pauses.getLong(it, 0L) }, { site, until ->
+            pauses.edit().putLong(site, until).apply()
+        })
+    }
+
     override fun newImageLoader(context: Context) = ImageLoader.Builder(context)
         .components { add(OkHttpNetworkFetcherFactory(callFactory = { client })) }
         .crossfade(380)
@@ -64,12 +100,22 @@ fun normalize(raw: String): String {
     return url.newBuilder().fragment(null).build().toString()
 }
 
-private fun fetch(url: String): String {
+data class Page(val url: String, val text: String)
+
+private fun fetch(url: String, manual: Boolean = false): Page {
     val request = Request.Builder().url(normalize(url))
-        .header("User-Agent", "Lilt/1.0 (Android; RSS reader)").build()
-    return client.newCall(request).execute().use { result ->
+        .header("User-Agent", "Lilt/1.1 (Android; RSS reader)")
+        .apply { if (manual) tag(Manual) }.build()
+    return (if (manual) manualClient else client).newCall(request).execute().use { result ->
         if (!result.isSuccessful) throw IOException("Publisher returned ${result.code}")
-        val charset = result.body.contentType()?.charset() ?: Charsets.UTF_8
+        val media = result.body.contentType()
+        if (manual && media != null && media.subtype !in setOf("html", "xhtml+xml", "json")) {
+            throw ReadDeclined("This format needs a browser. Open the original instead.")
+        }
+        if (manual && result.headers("X-Robots-Tag").any { it.contains("noarchive", true) }) {
+            throw ReadDeclined("This publisher asks not to keep a copy.")
+        }
+        val charset = media?.charset() ?: Charsets.UTF_8
         val source = result.body.source()
         val bytes = Buffer()
         val max = 4L * 1024 * 1024
@@ -77,23 +123,33 @@ private fun fetch(url: String): String {
             if (source.read(bytes, 32_768) == -1L) break
         }
         if (bytes.size > max) throw IOException("Document too large")
-        bytes.readString(charset)
+        val text = bytes.readString(charset)
+        if (manual && media?.subtype != "json" &&
+            (result.header("cf-mitigated") == "challenge" || challengePage(text))) {
+            budget.finish(result.request.url.host.trimEnd('.'), 403, null, System.currentTimeMillis())
+        }
+        Page(result.request.url.toString(), text)
     }
 }
 
+fun manualRead(url: String) = fetch(url, true)
+
 fun fetchFeed(url: String, autodetect: Boolean = false): Pair<String, Parsed> {
-    val page = fetch(url)
+    val page = fetch(url).text
     val now = System.currentTimeMillis()
     return try {
         url to parseFeed(page, url, now)
     } catch (e: IllegalArgumentException) {
         if (!autodetect) throw e
         val found = normalize(findFeed(page, url) ?: throw e)
-        found to parseFeed(fetch(found), found, now)
+        found to parseFeed(fetch(found).text, found, now)
     }
 }
 
-fun fetchArticle(url: String): String? = extractArticle(fetch(url), url)
+fun fetchArticle(url: String): String? {
+    val page = manualRead(url)
+    return extractArticle(page.text, page.url)
+}
 
 fun openLink(context: Context, url: String) {
     if (!url.startsWith("https://")) return

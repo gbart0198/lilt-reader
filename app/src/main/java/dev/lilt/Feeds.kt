@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,6 +108,7 @@ private fun SourceRow(feed: Feed, vm: Shelf, count: Int, modifier: Modifier) {
     val error = feed.followed && feed.url in vm.failed
     val line = when {
         busy -> "Refreshing…"
+        error && socialHost(feed.url.toHttpUrlOrNull()?.host.orEmpty()) -> "External only · See Discover → Social"
         error -> "Refresh failed · Cached stories"
         feed.followed -> "${feed.topic}   ·   $count unread"
         else -> feed.topic

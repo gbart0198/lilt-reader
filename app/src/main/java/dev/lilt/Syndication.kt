@@ -172,10 +172,15 @@ fun parseFeed(xml: String, url: String, now: Long): Parsed {
         if (title.isBlank() && link.isEmpty() && image == null) return@mapNotNull null
         val published = listOf("published", "pubDate", "dc:date", "issued", "updated", "modified")
             .firstNotNullOfOrNull { item.named(it)?.text()?.let(::date) } ?: 0L
+        val fragment = body?.html.orEmpty()
+        // In some HN feeds the discussion exists only in <comments>, not in the teaser.
+        val comments = item.named("comments")?.text()?.let(::itemId)
+        val thread = if (comments != null && discussionId(link, fragment) == null)
+            """<p><a href="${itemUrl(comments)}">Discussion on Hacker News</a></p>""" else ""
         Story(
             id = digest(url, key.ifBlank { link.ifBlank { "$title\n$published\n$summary" } }),
             feedUrl = url, title = title.ifBlank { name }, link = link, summary = summary,
-            html = body?.html.orEmpty(), image = image, published = published,
+            html = fragment + thread, image = image, published = published,
             author = item.authorName().ifBlank { defaultAuthor }
         )
     }.distinctBy { it.id }.take(50).toList()
@@ -196,40 +201,91 @@ fun findFeed(html: String, url: String): String? {
     return null
 }
 
-private val boilerplate = Regex("""(?i)\b(?:comments?|related|social|share|sidebar|subscribe|promo|ads?|advertisement|newsletter|cookie|recommendations|outbrain|paywall)\b""")
+private val boilerplate = Regex("""(?i)\b(?:comments?|related|social|share|sharing|sidebar|subscribe|promo|ads?|advertisement|newsletter|cookie|recommendations?|outbrain|byline|author-box|navigation|pswp-caption-content|references|bibliography|metrics|tools|breadcrumb|pagination|teaser|sr-only|visually-hidden|hidden|d-none|signup)\b""")
+private val concealed = Regex("""(?i)(?:^|;)\s*(?:display\s*:\s*none|(?:content-)?visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*0(?:\.0+)?(?=\s*(?:;|!|$)))""")
+private val restricted = Regex("""(?i)pay-?wall|subscriber-?only|members?-only|restricted-content|access-denied|login-required|cf-challenge|challenge-form|captcha-page""")
+private val wallText = Regex(
+    """(?i)\b(?:(?:log ?in|sign ?in|subscribe|register|purchase|unlock)(?: now)? (?:to |for )?(?:continue|read|access|full text|the full article)|""" +
+        """(?:subscription|login|authentication) required|you.ve reached your (?:free |article )?limit|verify (?:that )?you are (?:a )?human|checking your browser|enable javascript and cookies|access denied|page not found|service unavailable)\b"""
+)
+private const val STORY_BODY = "[itemprop=articleBody], .post-content, .entry-content, .article-body, .article__body, .articleBody, .article-content, .story-body, .c-article-body, #article-body"
+private const val DISCARD = "script,style,template,noscript,svg,math,iframe,object,canvas,nav,aside,footer,button,dialog,select,textarea,details:not([open]),[hidden],[inert],[aria-hidden=true],[role=navigation],[role=banner],[role=complementary],[role=dialog],[role=contentinfo]"
+
+// Prune before measuring text. Don't unwrap a gate or use a hidden copy as a fallback.
+private fun visibleArticleTree(node: Element, depth: Int = 0): Boolean {
+    if (depth > 80) return false
+    val label = (node.className() + " " + node.id()).replace('_', '-')
+    if (restricted.containsMatchIn(label) || node.hasAttr("data-paywall")) return false
+    val structural = node.tagName() in setOf("body", "main", "article") || node.attr("role") in setOf("main", "article")
+    val hidden = node.classNames().any { it in setOf("hidden", "visually-hidden", "sr-only", "d-none") }
+    if (hidden || concealed.containsMatchIn(node.attr("style")) ||
+        (!structural && boilerplate.containsMatchIn(label))) {
+        node.remove()
+        return true
+    }
+    for (child in node.children()) if (!visibleArticleTree(child, depth + 1)) return false
+    return true
+}
+
+private fun Element.outerMatches(selector: String): List<Element> {
+    val matches = select(selector).toSet()
+    return matches.filter { node -> node.parents().none { it in matches } }
+}
 
 fun extractArticle(html: String, url: String): String? {
+    if (html.length > 3_000_000) return null
     val doc = Jsoup.parse(html, url)
-    doc.select("script,style,nav,aside,footer,form,button,dialog,noscript,iframe,[hidden],[aria-hidden=true],[role=navigation]").remove()
-    for (node in doc.select("[class],[id]")) {
-        if (boilerplate.containsMatchIn(node.className() + " " + node.id())) node.remove()
-    }
-    doc.select("header, .post-navigation, .pswp-caption-content, .ad, .byline, .author-box").remove()
-    // Some publishers split one story into several adjacent containers around ads.
-    val sections = doc.select(".post-content, .entry-content, [itemprop=articleBody], .article-body")
-        .filter { node -> node.parents().none { it.hasClass("post-content") || it.hasClass("entry-content") ||
-            it.attr("itemprop") == "articleBody" || it.hasClass("article-body") } }
-    if (sections.isNotEmpty()) {
-        val article = clean(sections.joinToString("\n") { it.html() }, url)
-        if (article.text.length >= 220) return article.html
-    }
+    if (doc.select("meta[name=robots]").any { it.attr("content").contains("noarchive", true) }) return null
+    val page = doc.body()
+    if (page.getAllElements().size > 30_000) return null
+    if (page.selectFirst("[data-paywall],.paywall,#paywall,body[hidden],body[aria-hidden=true]") != null) return null
+    page.select(DISCARD).remove()
+    if (page.selectFirst("input[type=password]") != null || !visibleArticleTree(page) ||
+        page.parent() == null || wallText.containsMatchIn(page.text())) return null
+    page.select("header,form,.login,.post-navigation").remove()
+
+    // Never pool paragraphs from different cards in a listing.
+    val articles = page.outerMatches("article,[role=article]")
+    if (articles.size > 1) return null
+    val scope = articles.singleOrNull() ?: page.outerMatches("main,[role=main]").singleOrNull() ?: page
+    val bodies = scope.outerMatches(STORY_BODY)
+    if (bodies.size > 1 && ((articles.isEmpty() && bodies.any { it.parent() != bodies.first().parent() }) ||
+            bodies.drop(1).any { it.selectFirst("h1,h2 a") != null })) return null
+    val roots = bodies.ifEmpty { listOf(scope) }
+
+    // A section wrapper may contain many paragraphs. Score only its leaf blocks,
+    // including publishers' div paragraphs with inline citations and emphasis.
     val scores = mutableMapOf<Element, Int>()
-    for (p in doc.select("p")) {
-        val length = p.text().length
-        if (length < 45 || p.select("a").sumOf { it.text().length } > length / 3) continue
-        var ancestor = p.parent()
-        for (depth in 0..5) {
-            val node = ancestor ?: break
-            val weight = when {
-                node.tagName() == "article" || node.attr("itemprop") == "articleBody" -> 15
-                node.tagName() == "main" -> 11
-                else -> 10 - depth
+    var letters = 0
+    var blocks = 0
+    val containers = setOf("div", "section", "p", "article", "main", "blockquote", "ul", "ol", "pre", "h1", "h2", "h3", "figure", "table")
+    for (root in roots) {
+        for (block in root.select("p,div,section,article,main,blockquote,pre").asReversed()) {
+            if (block.children().any { it.tagName() in containers }) continue
+            val text = block.text()
+            val linked = block.select("a").sumOf { it.text().length }
+            if (linked > text.length / 2) {
+                if (block !== root) block.remove()
+                continue
             }
-            scores[node] = (scores[node] ?: 0) + weight * length
-            ancestor = node.parent()
+            if (block.tagName() == "div" || block.tagName() == "section") block.tagName("p")
+            val count = text.count { it.isLetter() }
+            if (count < 20) continue
+            letters += count
+            blocks++
+            if (block === root) continue
+            for ((depth, parent) in block.parents().take(8).withIndex()) {
+                scores[parent] = (scores[parent] ?: 0) + (10 - depth) * count.coerceAtMost(600)
+                if (parent === root) break
+            }
         }
     }
-    val best = scores.maxByOrNull { it.value }?.key ?: return null
-    val content = clean(best.html(), url)
-    return content.html.takeIf { content.text.length >= 220 }
+    val identified = bodies.isNotEmpty() || articles.isNotEmpty()
+    if (letters < (if (identified) 64 else 100) || (!identified && scope === page && blocks < 2)) return null
+    val selected = if (identified || scope.tagName() == "p") roots else listOf(scores.maxByOrNull { it.value }?.key ?: scope)
+    if (selected.any { it.tagName() == "html" || it.tagName() == "#root" }) return null
+    val source = selected.joinToString("\n") { it.outerHtml() }
+    if (source.length > BODY_LIMIT) return null
+    val result = clean(source, url)
+    return result.html.takeIf { result.text.length >= 80 }
 }

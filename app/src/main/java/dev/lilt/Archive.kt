@@ -6,8 +6,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.database.sqlite.transaction
 
-// All access is serialized by Shelf. Bodies stay on disk until the story opens.
-class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 1) {
+// Writes are serialized by Shelf. Read-only coverage scans use their own cursor off the UI thread.
+class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE feeds(url TEXT PRIMARY KEY, name TEXT, topic TEXT, followed INTEGER)")
         db.execSQL("""CREATE TABLE stories(
@@ -15,12 +15,15 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 1) 
             html TEXT, image TEXT, author TEXT, published INTEGER, fetched INTEGER,
             readAt INTEGER DEFAULT 0, saved INTEGER DEFAULT 0, dismissed INTEGER DEFAULT 0,
             progress REAL DEFAULT 0, expanded INTEGER DEFAULT 0, liked INTEGER DEFAULT 0,
-            openedAt INTEGER DEFAULT 0, seenAt INTEGER DEFAULT 0
+            openedAt INTEGER DEFAULT 0, seenAt INTEGER DEFAULT 0, feedCopy TEXT
         )""")
         db.execSQL("CREATE INDEX byfeed ON stories(feed, fetched DESC)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Preserve the feed's own links even when a reader fetches longer publisher text.
+        if (oldVersion < 2) db.execSQL("ALTER TABLE stories ADD COLUMN feedCopy TEXT")
+    }
 
     fun feeds(): List<Feed> {
         val all = catalog.associateBy { it.url }.toMutableMap()
@@ -52,13 +55,38 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 1) 
         }
     }
 
-    fun body(id: String): Pair<String, Boolean> =
-        readableDatabase.rawQuery("SELECT html, expanded FROM stories WHERE id=?", arrayOf(id)).use {
-            if (it.moveToFirst()) it.getString(0) to (it.getInt(1) == 1) else "" to false
+    data class Content(val html: String, val expanded: Boolean, val original: String)
+
+    fun body(id: String): Content? =
+        readableDatabase.rawQuery("SELECT html, expanded, feedCopy FROM stories WHERE id=?", arrayOf(id)).use {
+            if (!it.moveToFirst()) return null
+            val expanded = it.getInt(1) == 1
+            val html = it.getString(0)
+            Content(html, expanded, if (expanded) it.getString(2).orEmpty() else html)
         }
 
+    // Only the RSS payload (never downloaded webpages) supplies links to Social.
+    // The cursor streams one body at a time; only the references survive the scan.
+    fun coverage(inbox: List<Story>, checkActive: () -> Unit): List<Coverage> {
+        val index = inbox.associateBy { it.id }
+        if (index.isEmpty()) return emptyList()
+        val found = mutableListOf<Pair<Story, List<PostRef>>>()
+        readableDatabase.rawQuery("""SELECT id, CASE WHEN expanded=0 THEN html ELSE feedCopy END
+            FROM stories WHERE feed IN (SELECT url FROM feeds WHERE followed=1)
+            ORDER BY published DESC, fetched DESC""", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                checkActive()
+                val s = index[cursor.getString(0)] ?: continue
+                val body = cursor.getString(1).orEmpty()
+                val posts = findPosts(s.link, body, s.summary)
+                if (posts.isNotEmpty()) found += s to posts
+            }
+        }
+        return groupPosts(found)
+    }
+
     fun expand(id: String, html: String) {
-        writableDatabase.execSQL("UPDATE stories SET html=?, expanded=1 WHERE id=?", arrayOf(html, id))
+        writableDatabase.execSQL("UPDATE stories SET feedCopy=html, html=?, expanded=1 WHERE id=? AND expanded=0", arrayOf(html, id))
     }
 
     fun flags(stories: List<Story>) {
@@ -99,7 +127,9 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 1) 
                     // Syndication metadata may change. Never replace local flags or full-text copies.
                     record.remove("html")
                     update("stories", record, "id=?", arrayOf(s.id))
-                    execSQL("UPDATE stories SET html=? WHERE id=? AND expanded=0", arrayOf(s.html, s.id))
+                    execSQL("""UPDATE stories SET html=CASE WHEN expanded=0 THEN ? ELSE html END,
+                        feedCopy=CASE WHEN expanded=1 THEN ? ELSE NULL END WHERE id=?""",
+                        arrayOf(s.html, s.html, s.id))
                 }
             }
             // Bound the rotating feed cache, but don't forget what the reader has acted on.

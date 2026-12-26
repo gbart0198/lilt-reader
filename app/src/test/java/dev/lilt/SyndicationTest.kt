@@ -127,4 +127,39 @@ class SyndicationTest {
         assertTrue(article.contains("original reporting"))
         assertFalse(article.contains("spam"))
     }
+
+    private val report = "Researchers measured the temperature of the lake every morning for six weeks. The results surprised the team."
+
+    @Test fun scienceSectionsKeepInlineMarkupAndParagraphsOnce() {
+        val html = """<main><div class="c-article-body"><section class="c-article-section">
+            <h2>Results</h2><div class="c-article-section__content">
+            <div class="Para"><span>Researchers</span> measured <em>lake temperatures</em> daily for six weeks.</div>
+            <div class="Para">See the <a href="/data">data</a> for the <strong>final</strong> week of the experiment.</div>
+            </div></section><section class="references"><p>unrelated citation</p></section></div></main>"""
+        val result = requireNotNull(extractArticle(html, url))
+        assertEquals(2, org.jsoup.Jsoup.parse(result).select("p").size)
+        assertTrue(result.contains("<em>lake temperatures</em>"))
+        assertTrue(result.contains("https://example.org/data"))
+        assertTrue(result.contains("<strong>final</strong>"))
+        assertFalse(result.contains("unrelated"))
+    }
+
+    @Test fun shortReportExcludesInvisibleAndNonArticleContent() {
+        val page = """<article><p>$report</p><script>secret</script><template>secret</template>
+            <div style="color:red; display: none !important">secret</div>
+            <p aria-hidden="true">secret</p><div class="visually-hidden">secret</div>
+            <div class="related_stories">secret</div><p><a href="/">secret navigation</a></p></article>"""
+        val result = requireNotNull(extractArticle(page, url))
+        assertTrue(result.contains("six weeks"))
+        assertFalse(result.contains("secret"))
+    }
+
+    @Test fun rejectGatesChallengesAndListings() {
+        val story = "<article><p>$report</p></article>"
+        for (gate in listOf("<div class='paywall'>Locked</div>", "<form>Sign in to continue</form>",
+            "<h1>Verify you are human</h1>", "<h1>Page not found</h1>", story)) {
+            assertNull(gate, extractArticle(gate + story, url))
+        }
+        assertNull(extractArticle("<article hidden><p>$report</p></article>", url))
+    }
 }
