@@ -1,0 +1,19 @@
+Lilt uses the following third-party software and fonts.
+
+Apache License 2.0 (see Apache-2.0.txt)
+  AndroidX, Jetpack Compose, Material 3 and Accompanist — The Android Open Source Project and Google
+  Guava — Google
+  Kotlin, kotlinx.coroutines, JetBrains annotations and Compose Multiplatform — JetBrains and contributors
+  Coil — Coil contributors
+  OkHttp and Okio — Square and contributors
+  JSpecify — JSpecify authors
+
+MIT (see jsoup.txt)
+  jsoup — Jonathan Hedley
+
+ISC and MIT (see Lucide.txt)
+  Lucide vector icons — Lucide contributors and Feather authors. Converted from SVG to Android
+  vector drawables, with adjusted strokes and a solid variant for the heart.
+
+SIL Open Font License 1.1 (see Newsreader.txt and DMSans.txt)
+  Newsreader and DM Sans

@@ -1,0 +1,44 @@
+# Lilt
+
+A native RSS and Atom reader for Android 8.0 and up. Kotlin, Jetpack Compose and a local SQLite archive. No account, recommendation server, ads or analytics.
+
+[**Download the signed Android APK**](https://github.com/gbart0198/lilt-reader/releases/latest/download/Lilt.apk) · [Release notes and checksums](https://github.com/gbart0198/lilt-reader/releases)
+
+<img src="docs/welcome.png" alt="Lilt topic selection, with an illustrated sunset over a lake" width="300">
+
+## Reading in Lilt
+
+- **Inbox** starts with one publication for each interest you choose. Pull down to refresh, search by story or publisher, filter to a feed, or switch to Unread. Long-press a story for actions. The check marks mean read; a dot means unread.
+- **Feeds** lets you follow a catalog source or add a public HTTPS RSS/Atom URL. You can also paste a website with a feed auto-discovery link. Tap a followed publication to read its stories.
+- **Reader** marks a story read on open. Adjust type size, spacing, typeface and paper from the type button. The app remembers your place and caches feed text, including any longer version successfully fetched. Tap a photograph to open it and pinch to zoom.
+- **Saved** separates bookmarks, likes and history. Bookmarking keeps a story for later. A heart tells Discover what you want to see more of. Marking unread doesn't erase your history.
+- **Discover** is a vertical deck of stories from publications outside your subscriptions. Swipe up, follow the source, tap to read or use the crossed-out eye to hide a story. Tap *For you* to see how ranking works.
+
+## How recommendations work
+
+[Discovery.kt](app/src/main/java/dev/lilt/Discovery.kt) ranks recent entries from a small built-in [catalog](app/src/main/java/dev/lilt/Catalog.kt). This is not a web search or a model trained on other readers.
+
+A like contributes **6** units of interest, a bookmark **2** and an open **1**. Only the strongest signal on a story counts; hiding overrides it with **−3**. Bulk marking changes unread state, not interests. Subscriptions contribute topic preferences. Custom feeds also lend words from recent headlines. Topic, publisher and keyword evidence has diminishing returns, so liking something is deliberately stronger than opening it, not a guarantee of six times as many recommendations. Ranking includes freshness, novelty, duplicate suppression, and a penalty for recently seen cards. It mixes sources rather than showing one publisher in a run.
+
+## Privacy and limits
+
+Subscriptions, preferences and reading activity live on the device. There is no sync service. Opening the app refreshes followed feeds; visiting Discover requests other catalog feeds. Publishers and image hosts receive ordinary HTTPS requests, including your IP address. Fetching full text requests the linked page. External links open in your browser. Only use feed addresses you trust.
+
+Lilt accepts public HTTPS feeds on the standard port. A publisher may provide only a summary; extraction is best effort and does not bypass subscriptions. Images may be unavailable offline. The rotating cache keeps recent feed entries plus stories you interacted with; uninstalling or clearing app data removes local history.
+
+## Build
+
+Use JDK 21, Android SDK Platform 37.2 and Build Tools 36.0.0. Point `ANDROID_HOME` at your SDK. The Gradle wrapper is included. On Windows use `gradlew.bat`.
+
+```sh
+./gradlew test lintRelease assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+`./gradlew assembleRelease` builds a minified unsigned APK. Sign your own builds with your own Android signing key. The published app ID is `io.github.gbart0198.lilt`; Android only permits in-place updates from the same signer. No signing material is part of this repository.
+
+Tests cover feed parsing and discovery, HTML cleanup and article extraction, URL handling, and ranking (including likes versus opens, bulk marking and custom subscriptions).
+
+## Credits
+
+Original Lilt illustrations and launcher mark. The app uses Newsreader, DM Sans, Lucide, jsoup, Coil, OkHttp and AndroidX, among other dependencies. See the [third-party notices](app/src/main/assets/licenses/Notices.txt) and [license texts](app/src/main/assets/licenses/). Articles and photographs belong to their respective publishers.

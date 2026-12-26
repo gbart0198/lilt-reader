@@ -15,7 +15,10 @@ data class Story(
     val readAt: Long = 0L,
     val saved: Boolean = false,
     val dismissed: Boolean = false,
-    val progress: Float = 0f
+    val progress: Float = 0f,
+    val liked: Boolean = false,
+    val openedAt: Long = 0L,
+    val seenAt: Long = 0L
 )
 
 data class Parsed(val name: String, val stories: List<Story>)

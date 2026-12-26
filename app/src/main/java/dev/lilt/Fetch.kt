@@ -1,0 +1,110 @@
+package dev.lilt
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okio.Buffer
+import java.io.IOException
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+
+private fun publicTarget(url: okhttp3.HttpUrl) =
+    url.isHttps && url.port == 443 && url.username.isBlank() && url.password.isBlank() &&
+        url.host.contains('.') && url.host.any { it.isLetter() } && ':' !in url.host
+
+private val client = OkHttpClient.Builder()
+    .connectTimeout(7, TimeUnit.SECONDS)
+    .callTimeout(16, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .addInterceptor { chain ->
+        // Validate every hop *before* connecting, including publisher image redirects.
+        var request = chain.request()
+        var hops = 0
+        while (true) {
+            if (!publicTarget(request.url) || hops++ > 6) throw IOException("Invalid HTTPS target")
+            val response = chain.proceed(request)
+            if (!response.isRedirect) return@addInterceptor response
+            response.close()
+            val next = response.header("Location")?.let(request.url::resolve)
+                ?: throw IOException("Missing redirect location")
+            request = request.newBuilder().url(next).removeHeader("Authorization").build()
+        }
+        @Suppress("UNREACHABLE_CODE")
+        error("Unreachable")
+    }
+    .dns { host ->
+        Dns.SYSTEM.lookup(host).filterNot {
+            it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress ||
+                it.isSiteLocalAddress || it.isMulticastAddress ||
+                (it.address.size == 16 && it.address.first().toInt() and 254 == 252)
+        }.ifEmpty { throw UnknownHostException("Public sites only") }
+    }.build()
+
+class LiltApp : Application(), SingletonImageLoader.Factory {
+    override fun newImageLoader(context: Context) = ImageLoader.Builder(context)
+        .components { add(OkHttpNetworkFetcherFactory(callFactory = { client })) }
+        .crossfade(380)
+        .build()
+}
+
+fun normalize(raw: String): String {
+    val trimmed = raw.trim().removePrefix("feed://")
+    val url = (if ("://" in trimmed) trimmed else "https://$trimmed").toHttpUrlOrNull()
+    require(url != null && publicTarget(url) && trimmed.length < 4096)
+    return url.newBuilder().fragment(null).build().toString()
+}
+
+private fun fetch(url: String): String {
+    val request = Request.Builder().url(normalize(url))
+        .header("User-Agent", "Lilt/1.0 (Android; RSS reader)").build()
+    return client.newCall(request).execute().use { result ->
+        if (!result.isSuccessful) throw IOException("Publisher returned ${result.code}")
+        val charset = result.body.contentType()?.charset() ?: Charsets.UTF_8
+        val source = result.body.source()
+        val bytes = Buffer()
+        val max = 4L * 1024 * 1024
+        while (bytes.size <= max) {
+            if (source.read(bytes, 32_768) == -1L) break
+        }
+        if (bytes.size > max) throw IOException("Document too large")
+        bytes.readString(charset)
+    }
+}
+
+fun fetchFeed(url: String, autodetect: Boolean = false): Pair<String, Parsed> {
+    val page = fetch(url)
+    val now = System.currentTimeMillis()
+    return try {
+        url to parseFeed(page, url, now)
+    } catch (e: IllegalArgumentException) {
+        if (!autodetect) throw e
+        val found = normalize(findFeed(page, url) ?: throw e)
+        found to parseFeed(fetch(found), found, now)
+    }
+}
+
+fun fetchArticle(url: String): String? = extractArticle(fetch(url), url)
+
+fun openLink(context: Context, url: String) {
+    if (!url.startsWith("https://")) return
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        .onFailure { Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show() }
+}
+
+fun share(context: Context, story: Story) {
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, story.title + "\n" + story.link)
+    }
+    runCatching { context.startActivity(Intent.createChooser(send, "Share story")) }
+}

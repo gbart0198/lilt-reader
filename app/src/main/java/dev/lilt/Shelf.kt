@@ -1,0 +1,317 @@
+package dev.lilt
+
+import android.app.Application
+import android.widget.Toast
+import androidx.compose.runtime.*
+import androidx.core.content.edit
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import org.jsoup.Jsoup
+import java.io.IOException
+
+enum class Section(val glyph: String) {
+    Inbox("book-open"), Discover("compass"), Saved("bookmark"), Feeds("rss")
+}
+
+class Shelf(app: Application) : AndroidViewModel(app) {
+    private val archive = Archive(app)
+    private val prefs = app.getSharedPreferences("shelf", 0)
+    private val disk = Dispatchers.IO.limitedParallelism(1)
+    private val requests = Semaphore(4)
+
+    var ready by mutableStateOf(false)
+        private set
+    var setup by mutableStateOf(!prefs.getBoolean("started", false))
+        private set
+    var reading by mutableStateOf(Reading(
+        prefs.getInt("size", 20), prefs.getBoolean("serif", true),
+        prefs.getBoolean("space", false), Paper.valueOf(prefs.getString("paper", "Auto")!!)
+    ))
+        private set
+    var section by mutableStateOf(Section.Inbox)
+    var filter by mutableStateOf<String?>(null)
+    var feeds by mutableStateOf<List<Feed>>(emptyList())
+        private set
+    var stories by mutableStateOf<List<Story>>(emptyList())
+        private set
+    val sources by derivedStateOf { feeds.associateBy { it.url } }
+    val following by derivedStateOf { feeds.filter { it.followed } }
+    val byId by derivedStateOf { stories.associateBy { it.id } }
+    val inbox by derivedStateOf { stories.filter { sources[it.feedUrl]?.followed == true } }
+    var failed by mutableStateOf(setOf<String>())
+        private set
+    var fetching by mutableStateOf(setOf<String>())
+        private set
+    val refreshing get() = following.any { it.url in fetching }
+    var adding by mutableStateOf(false)
+        private set
+    var addError by mutableStateOf<String?>(null)
+    var article by mutableStateOf<Story?>(null)
+        private set
+    var fetchingText by mutableStateOf<String?>(null)
+        private set
+    var expanded by mutableStateOf(false)
+        private set
+    var picks by mutableStateOf<List<Pick>>(emptyList())
+        private set
+    var curating by mutableStateOf(false)
+        private set
+    private var lastCuration = 0L
+    private var rankJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            feeds = withContext(disk) { archive.feeds() }
+            reload()
+            ready = true
+            if (!setup) refresh()
+        }
+    }
+
+    private var revision = 0L
+    private suspend fun reload() {
+        // Never replace a tap with an older snapshot from an in-flight disk read.
+        while (true) {
+            val before = revision
+            val rows = withContext(disk) { archive.stories() }
+            if (before == revision) {
+                stories = rows
+                return
+            }
+        }
+    }
+
+    fun start(selected: Collection<String>) {
+        if (!setup || !ready) return
+        val starters = selected.map { t -> catalog.first { it.topic == t }.copy(followed = true) }
+        // Commit starter feeds first, so a process death never strands an empty setup.
+        ready = false
+        viewModelScope.launch {
+            withContext(disk) {
+                starters.forEach(archive::follow)
+                prefs.edit(commit = true) { putBoolean("started", true) }
+            }
+            feeds = withContext(disk) { archive.feeds() }
+            setup = false
+            ready = true
+            refresh()
+        }
+    }
+
+    fun format(value: Reading) {
+        reading = value
+        prefs.edit {
+            putInt("size", value.size)
+            putBoolean("serif", value.serif)
+            putBoolean("space", value.spacious)
+            putString("paper", value.paper.name)
+        }
+    }
+
+    fun tell(message: String) {
+        Toast.makeText(getApplication(), message, Toast.LENGTH_SHORT).show()
+    }
+
+    fun refresh() {
+        following.forEach { feed -> viewModelScope.launch { sync(feed) } }
+    }
+
+    private suspend fun sync(feed: Feed, showNow: Boolean = true) {
+        if (feed.url in fetching) return
+        fetching += feed.url
+        try {
+            val (_, parsed) = requests.withPermit {
+                withContext(Dispatchers.IO) { fetchFeed(feed.url) }
+            }
+            withContext(disk) { archive.cache(feed.url, parsed.stories) }
+            if (showNow || sources[feed.url]?.followed == true) reload()
+            failed -= feed.url
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            failed += feed.url
+        } finally {
+            fetching -= feed.url
+        }
+    }
+
+    fun follow(feed: Feed) {
+        val updated = feed.copy(followed = !feed.followed)
+        feeds = feeds.map { if (it.url == updated.url) updated else it }
+        if (!updated.followed && filter == updated.url) filter = null
+        viewModelScope.launch {
+            withContext(disk) { archive.follow(updated) }
+            if (section == Section.Discover) rerank(currentPick)
+            if (updated.followed) sync(updated)
+        }
+    }
+
+    fun add(raw: String, done: () -> Unit) {
+        if (adding) return
+        addError = null
+        val url = runCatching { normalize(raw) }.getOrElse {
+            addError = "Enter a public HTTPS feed or website address."
+            return
+        }
+        adding = true
+        viewModelScope.launch {
+            try {
+                val (found, parsed) = withContext(Dispatchers.IO) { fetchFeed(url, true) }
+                val feed = (sources[found] ?: Feed(found, parsed.name.take(80), "Personal")).copy(followed = true)
+                withContext(disk) {
+                    archive.cache(found, parsed.stories)
+                    archive.follow(feed)
+                }
+                feeds = feeds.filterNot { it.url == found } + feed
+                reload()
+                failed -= found
+                done()
+                filter = found
+                section = Section.Inbox
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                addError = if (e is IOException) "Couldn’t reach that source. Check the address or your connection."
+                    else "No readable RSS or Atom feed found. Try a direct feed address."
+            } finally {
+                adding = false
+            }
+        }
+    }
+
+    var currentPick: String? = null
+
+    fun seen(id: String) {
+        val story = byId[id] ?: return
+        change(listOf(story.copy(seenAt = System.currentTimeMillis())))
+    }
+
+    fun enterDiscover(refresh: Boolean = false) {
+        currentPick = null
+        picks = emptyList()
+        rerank()
+        if (curating || (!refresh && System.currentTimeMillis() - lastCuration < 900_000)) return
+        curating = true
+        viewModelScope.launch {
+            val pool = catalog.filter { sources[it.url]?.followed != true }
+                .sortedByDescending { f -> following.any { it.topic == f.topic } }
+            coroutineScope {
+                for (feed in pool) launch {
+                    sync(feed, false)
+                    if (picks.isEmpty()) {
+                        reload()
+                        rerank()
+                    }
+                }
+            }
+            reload()
+            if (pool.any { it.url !in failed }) lastCuration = System.currentTimeMillis()
+            curating = false
+            rerank(currentPick)
+        }
+    }
+
+    private fun rerank(through: String? = null) {
+        val keep = picks.indexOfFirst { it.story.id == through }
+        val corpus = stories
+        val inputs = feeds.filter { f -> f.followed || catalog.any { it.url == f.url } }
+        rankJob?.cancel()
+        rankJob = viewModelScope.launch {
+            val ranked = withContext(Dispatchers.Default) {
+                discover(corpus, inputs, System.currentTimeMillis())
+            }
+            // New arrivals should not move the card under a reader’s finger.
+            picks = when {
+                keep >= 0 -> (picks.take(keep + 1) + ranked).distinctBy { it.story.id }.take(100)
+                curating && picks.isNotEmpty() -> (picks + ranked).distinctBy { it.story.id }.take(100)
+                else -> ranked
+            }
+        }
+    }
+
+    private fun change(updated: List<Story>) {
+        revision++
+        val map = updated.associateBy { it.id }
+        stories = stories.map { map[it.id] ?: it }
+        article = article?.let { old -> map[old.id]?.copy(html = old.html) ?: old }
+        viewModelScope.launch { withContext(disk) { archive.flags(updated) } }
+    }
+
+    fun save(s: Story) {
+        val current = byId[s.id] ?: return
+        change(listOf(current.copy(saved = !current.saved)))
+        if (section == Section.Discover) rerank(s.id)
+    }
+
+    fun like(s: Story) {
+        val current = byId[s.id] ?: return
+        change(listOf(current.copy(liked = !current.liked, dismissed = false)))
+        if (section == Section.Discover) rerank(s.id)
+    }
+
+    fun dismiss(s: Story) {
+        change(listOf(s.copy(dismissed = true, liked = false)))
+        val index = picks.indexOfFirst { it.story.id == s.id }
+        picks = picks.filterNot { it.story.id == s.id }
+        rerank(picks.getOrNull(index)?.story?.id)
+    }
+
+    fun mark(list: List<Story>, read: Boolean) {
+        val now = System.currentTimeMillis()
+        change(list.mapNotNull { byId[it.id] }.map {
+            if (read) it.copy(readAt = it.readAt.takeIf { t -> t != 0L } ?: now)
+            else it.copy(readAt = 0, progress = 0f)
+        })
+    }
+
+    fun open(s: Story) {
+        viewModelScope.launch {
+            val (html, full) = withContext(disk) { archive.body(s.id) }
+            val current = byId[s.id] ?: return@launch
+            val now = System.currentTimeMillis()
+            val updated = current.copy(readAt = now, openedAt = now)
+            change(listOf(updated))
+            expanded = full
+            article = updated.copy(html = html)
+        }
+    }
+
+    fun close() {
+        if (section == Section.Discover) rerank(article?.id)
+        article = null
+    }
+
+    fun progress(id: String, amount: Float) {
+        val story = byId[id] ?: return
+        change(listOf(story.copy(progress = amount)))
+    }
+
+    fun expand(s: Story) {
+        if (fetchingText != null) return
+        fetchingText = s.id
+        viewModelScope.launch {
+            try {
+                val html = withContext(Dispatchers.IO) {
+                    fetchArticle(s.link)?.takeIf {
+                        Jsoup.parse(it).text().length > Jsoup.parse(s.html).text().length
+                    }
+                }
+                if (html == null) {
+                    if (article?.id == s.id) tell("No longer version found. Try Open original.")
+                } else {
+                    withContext(disk) { archive.expand(s.id, html) }
+                    if (article?.id == s.id) {
+                        article = article?.copy(html = html)
+                        expanded = true
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (article?.id == s.id) tell("Couldn’t fetch the article. Try Open original.")
+            } finally {
+                fetchingText = null
+            }
+        }
+    }
+}

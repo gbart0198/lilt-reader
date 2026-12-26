@@ -7,6 +7,13 @@ build/
 captures/
 *.keystore
 *.jks
+*.pk8
+*.pem
+*.key
+*.p12
+*.pfx
+*.der
+*.crt
 *.apk
 *.aab
 *.idsig
