@@ -77,12 +77,10 @@ fun Feeds(vm: Shelf) {
                     }
                 }
             }
-            if (!searching && other.isNotEmpty()) item(key = "for-you") {
+            if (!searching && topic != "" && other.isNotEmpty()) item(key = "for-you") {
                 val on = other.count(vm::inForYou)
-                ForYouSwitch(if (topic == "") "All topics in For You" else "$topic in For You",
-                    if (on == other.size) "${other.size} feeds" else "$on of ${other.size} feeds", on > 0) {
-                    vm.offer(other, it)
-                }
+                ForYouSwitch("$topic in For You", if (on == other.size) "${other.size} feeds" else "$on of ${other.size} feeds",
+                    topic !in vm.mutedTopics) { vm.offerTopic(topic, it) }
             }
             if (other.isEmpty()) item {
                 Text("No other feeds in this view.", Modifier.padding(22.dp), color = muted)
@@ -98,7 +96,7 @@ fun Feeds(vm: Shelf) {
                     Text(f.topic + "   ·   " + f.url.toHttpUrlOrNull()?.host.orEmpty().removePrefix("www."),
                         Modifier.padding(top = 5.dp), color = muted, fontSize = 14.sp)
                 }
-                ForYouSwitch("Use in For You", "Its stories can turn up in Discover", vm.inForYou(f)) { vm.offer(listOf(f), it) }
+                ForYouSwitch("Use in For You", "Its stories can turn up in Discover", vm.inForYou(f)) { vm.offer(f, it) }
                 Box(Modifier.padding(horizontal = 22.dp)) {
                     Primary("Follow in my inbox", "plus") { vm.follow(f); opened = null }
                 }
@@ -111,13 +109,13 @@ fun Feeds(vm: Shelf) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(15.dp)) {
             Text("Add a feed", fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 32.sp)
-            Text("Paste an HTTPS link to an RSS or Atom feed, or a website that lists one.",
+            Text("Paste a link to a blog, a news site or an RSS feed. If a site has no feed, link to the page that lists its articles.",
                 color = muted, lineHeight = 21.sp)
             OutlinedTextField(url, {
                 url = it
                 vm.addError = null
             }, Modifier.fillMaxWidth(), singleLine = true, enabled = !vm.adding, shape = RoundedCornerShape(16.dp),
-                placeholder = { Text("https://example.com/feed", fontFamily = Sans) },
+                placeholder = { Text("https://example.com/blog", fontFamily = Sans) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
             vm.addError?.let { Text(it, color = MaterialTheme.colorScheme.error, lineHeight = 21.sp) }
             Primary(if (vm.adding) "Finding feed…" else "Add to inbox", "rss", !vm.adding && url.isNotBlank()) {

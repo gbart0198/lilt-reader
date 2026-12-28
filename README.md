@@ -9,8 +9,8 @@ A native RSS and Atom reader for Android 8.0 and up. Kotlin, Jetpack Compose and
 ## Reading in Lilt
 
 - **Inbox** starts with one publication for each interest you choose. Pull down to refresh, search by story or publisher, filter to a feed, or switch to Unread. Long-press a story for actions. The check marks mean read; a dot means unread.
-- **Feeds** lets you follow any of about 400 catalog sources or add a public HTTPS RSS/Atom URL, to your inbox or only to For You. Tap a source, or use the switch above the list, to choose what For You may draw on. You can also paste a website with a feed auto-discovery link. Tap a followed publication to read its stories.
-- **Reader** marks a story read on open. Adjust type size, spacing, typeface and paper from the type button. The app remembers your place and caches feed text, including any longer version successfully fetched. Tap a photograph to open it and pinch to zoom.
+- **Feeds** lets you follow any of about 450 catalog sources or add any blog, news site or public HTTPS RSS/Atom URL, to your inbox or only to For You. Tap a source, or use the switch above the list, to choose what For You may draw on. Paste a website and Lilt looks for its feed. If it has none, link the page that lists its articles and Lilt reads that list instead, such as an engineering blog. Tap a followed publication to read its stories.
+- **Reader** marks a story read on open. Adjust type size, spacing, typeface and paper from the type button. The app remembers your place and caches feed text, including any longer version successfully fetched. Tap a photograph to open it and pinch to zoom. Captions, tables, code, formulas and inline SVG charts are kept. Charts from services such as Datawrapper and Flourish load in place when you tap them. Anything a page draws with its own script is named and opens on the page as published, inside the app.
 - **Saved** separates bookmarks, likes and history. Bookmarking keeps a story for later. A heart tells Discover what you want to see more of. Marking unread doesn't erase your history.
 - **Discover → For you** is a vertical deck of stories from publications outside your subscriptions. Swipe up, follow the source, tap to read, or tap the crossed-out eye, **Not interested**, for fewer stories on that subject. Tap *For you* to see how ranking works.
 - **Discover → Social** finds X and Reddit links in the feeds you follow, including links in the article snippets supplied over RSS. It groups mentions by post ID and puts the posts covered by the most feeds first. Read the feed’s coverage, see all the related stories or open the original post externally. This is **not** a global trends list: it works offline from the current feed archive, doesn’t contact either platform to find posts, and won’t resolve opaque short links. Direct X and Reddit sites and feeds are external only.
@@ -18,7 +18,7 @@ A native RSS and Atom reader for Android 8.0 and up. Kotlin, Jetpack Compose and
 
 ## How recommendations work
 
-[Discovery.kt](app/src/main/java/dev/lilt/Discovery.kt) ranks recent entries from a built-in [catalog](app/src/main/java/dev/lilt/Catalog.kt) of about 400 feeds and any you add. This is not a web search or a model trained on other readers.
+[Discovery.kt](app/src/main/java/dev/lilt/Discovery.kt) ranks recent entries from a built-in [catalog](app/src/main/java/dev/lilt/Catalog.kt) of about 450 sources and any you add. This is not a web search or a model trained on other readers.
 
 A like contributes **6** units of interest, a bookmark **2** and an open **1**. Only the strongest signal on a story counts. Bulk marking changes unread state, not interests. Subscriptions contribute topic preferences. Custom feeds also lend words from recent headlines. Topic, publisher and keyword evidence has diminishing returns, so liking something is deliberately stronger than opening it, not a guarantee of six times as many recommendations. Ranking includes freshness, novelty, duplicate suppression, and a penalty for recently seen cards. It mixes sources rather than showing one publisher in a run.
 
@@ -30,7 +30,9 @@ It never loads them all. Each visit, [Scout.kt](app/src/main/java/dev/lilt/Scout
 
 Subscriptions, preferences and reading activity live on the device. There is no sync service. Opening the app refreshes followed feeds; visiting Discover requests a few other catalog feeds. Publishers and image hosts receive ordinary HTTPS requests, including your IP address. Fetching full text requests the linked page. External links open in your browser. Only use feed addresses you trust.
 
-Lilt accepts public HTTPS feeds on the standard port. A publisher may provide only a summary. Full-text requests are manual only, use the publisher’s visible HTML, and do not run JavaScript, log in or bypass subscriptions. Lilt checks redirects, spaces requests per site, honors Retry-After and pauses after refusals or bot challenges. Blocked pages, scripts, and some publishers (including ScienceAlert) may need *Open original*. No client can guarantee every site will accept a request. Images may be unavailable offline. The rotating cache keeps recent feed entries plus stories you interacted with; uninstalling or clearing app data removes local history.
+A site without a feed is read from its own list of articles, at most every couple of hours, and only if its robots.txt allows it. The article itself is requested when you open it. Lilt runs a page's scripts only when you tap an interactive chart or choose *View as published*.
+
+Lilt accepts public HTTPS feeds on the standard port. A publisher may provide only a summary. Full-text requests happen only when you ask, or open a story from a site without a feed. They use the publisher’s visible HTML, and do not run JavaScript, log in or bypass subscriptions. Lilt checks redirects, spaces requests per site, honors Retry-After and pauses after refusals or bot challenges. Blocked pages, scripts, and some publishers (including ScienceAlert) may need *Open original*. No client can guarantee every site will accept a request. Images may be unavailable offline. The rotating cache keeps recent feed entries plus stories you interacted with; uninstalling or clearing app data removes local history.
 
 ## Build
 
@@ -43,7 +45,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 `./gradlew assembleRelease` builds a minified unsigned APK. Sign your own builds with your own Android signing key. The published app ID is `io.github.gbart0198.lilt`; Android only permits in-place updates from the same signer. No signing material is part of this repository.
 
-Tests cover feed parsing and discovery, HTML cleanup and article extraction, URL handling, and ranking (including likes versus opens, bulk marking, custom subscriptions, and subjects you turned down).
+Tests cover feed parsing and discovery, index pages and robots.txt, choosing which feeds to ask, HTML cleanup and article extraction, URL handling, and ranking (including likes versus opens, bulk marking, custom subscriptions, and subjects you turned down).
 
 ## Credits
 

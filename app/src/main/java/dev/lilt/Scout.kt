@@ -27,9 +27,6 @@ fun Scout.checked(now: Long, stories: List<Story>?, etag: String = this.etag, mo
     return copy(checkedAt = now, nextAt = now + rest, fails = 0, etag = etag, modified = modified)
 }
 
-/** No answer at all is more likely our connection than their site, so don't hold it against them. */
-fun Scout.unreachable(now: Long) = copy(checkedAt = now, nextAt = now + HOUR)
-
 fun Scout.failed(now: Long) =
     copy(checkedAt = now, nextAt = now + (6 * HOUR shl fails.coerceAtMost(6)).coerceAtMost(14 * 24 * HOUR), fails = fails + 1)
 

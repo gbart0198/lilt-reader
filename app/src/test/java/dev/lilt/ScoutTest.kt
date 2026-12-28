@@ -69,6 +69,5 @@ class ScoutTest {
         val failed = s.failed(now)
         assertEquals(now + day / 4, failed.nextAt)
         assertEquals(now + day / 2, failed.failed(now).nextAt)
-        assertEquals(0, s.unreachable(now).fails)
     }
 }

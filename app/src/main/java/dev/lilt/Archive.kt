@@ -33,7 +33,11 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
             db.execSQL("ALTER TABLE stories ADD COLUMN reactedAt INTEGER DEFAULT 0")
             db.execSQL("ALTER TABLE stories ADD COLUMN tags TEXT")
         }
-        if (oldVersion < 4) createScouts(db)
+        if (oldVersion < 4) {
+            createScouts(db)
+            // Stories already on disk count as looked at, so For You has something to show offline.
+            db.execSQL("INSERT INTO scouts(url, checkedAt) SELECT DISTINCT feed, 1 FROM stories")
+        }
     }
 
     fun feeds(): List<Feed> {
@@ -75,6 +79,10 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
             AND seenAt<${now - 3 * 86_400_000L} AND (published=0 OR published>${now - 120 * 86_400_000L})
             ORDER BY CASE WHEN published > 0 THEN published ELSE fetched END DESC LIMIT 8""", feed)
     }
+
+    /** A few stories of each feed, touched or not, to tell its usual phrases from what one story is about. */
+    fun samples(feeds: Collection<String>): List<Story> =
+        feeds.flatMap { read("WHERE feed=? ORDER BY fetched DESC LIMIT 20", it) }
 
     private fun read(where: String, vararg args: String): List<Story> = buildList {
         readableDatabase.rawQuery("""SELECT id,feed,title,link,summary,image,author,published,
@@ -120,7 +128,8 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
         return groupPosts(found)
     }
 
-    fun expand(id: String, html: String) {
+    fun expand(id: String, html: String, image: String?) {
+        if (image != null) writableDatabase.execSQL("UPDATE stories SET image=? WHERE id=? AND image IS NULL", arrayOf(image, id))
         writableDatabase.execSQL("UPDATE stories SET feedCopy=html, html=?, expanded=1 WHERE id=? AND expanded=0", arrayOf(html, id))
     }
 
@@ -143,9 +152,12 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
         }
     }
 
-    fun cache(url: String, stories: List<Story>, keep: Int = 80) {
+    fun cache(url: String, stories: List<Story>, keep: Int = 80, deck: Collection<String> = emptyList()) {
         val now = System.currentTimeMillis()
         writableDatabase.transaction {
+            // An index page rarely dates its stories. One that wasn't there last time is new.
+            val since = if (isPage(url) && compileStatement("SELECT COUNT(*) FROM stories WHERE feed=?")
+                    .use { it.bindString(1, url); it.simpleQueryForLong() } > 0) now else 0L
             for (s in stories) {
                 val record = ContentValues().apply {
                     put("id", s.id)
@@ -156,13 +168,15 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
                     put("image", s.image)
                     put("author", s.author)
                     put("tags", s.tags)
-                    put("published", s.published.takeIf { it in 0..(now + 86_400_000) } ?: 0L)
+                    put("published", s.published.takeIf { it in 1..(now + 86_400_000) } ?: since)
                     put("fetched", now)
                     put("html", s.html)
                 }
                 if (insertWithOnConflict("stories", null, record, SQLiteDatabase.CONFLICT_IGNORE) == -1L) {
                     // Syndication metadata may change. Never replace local flags or full-text copies.
                     record.remove("html")
+                    if (s.published == 0L) record.remove("published")
+                    if (isPage(url) && s.image == null) record.remove("image")
                     update("stories", record, "id=?", arrayOf(s.id))
                     execSQL("""UPDATE stories SET html=CASE WHEN expanded=0 THEN ? ELSE html END,
                         feedCopy=CASE WHEN expanded=1 THEN ? ELSE NULL END WHERE id=?""",
@@ -171,6 +185,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
             }
             // Bound the rotating feed cache, but don't forget what the reader has acted on.
             execSQL("""DELETE FROM stories WHERE feed=? AND saved=0 AND liked=0 AND openedAt=0 AND readAt=0 AND dismissed=0
+                AND id NOT IN (${deck.joinToString(",") { "'$it'" }})
                 AND rowid NOT IN (SELECT rowid FROM stories WHERE feed=? ORDER BY fetched DESC, published DESC LIMIT $keep)""",
                 arrayOf(url, url))
         }

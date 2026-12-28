@@ -88,7 +88,11 @@ class LiltApp : Application(), SingletonImageLoader.Factory {
     }
 
     override fun newImageLoader(context: Context) = ImageLoader.Builder(context)
-        .components { add(OkHttpNetworkFetcherFactory(callFactory = { client })) }
+        .components {
+            add(OkHttpNetworkFetcherFactory(callFactory = { client }))
+            add(coil3.svg.SvgDecoder.Factory())
+            if (android.os.Build.VERSION.SDK_INT >= 28) add(coil3.gif.AnimatedImageDecoder.Factory()) else add(coil3.gif.GifDecoder.Factory())
+        }
         .crossfade(380)
         .build()
 }
@@ -102,7 +106,8 @@ fun normalize(raw: String): String {
 
 data class Page(val url: String, val text: String, val etag: String = "", val modified: String = "")
 class Unchanged : IOException("Not modified")
-class Refused(code: Int) : IOException("Publisher returned $code")
+class OffLimits : IOException("This site asks apps not to read this page")
+class Refused(val code: Int) : IOException("Publisher returned $code")
 
 private fun fetch(url: String, manual: Boolean = false, known: Scout? = null): Page {
     val request = Request.Builder().url(normalize(url))
@@ -143,25 +148,56 @@ fun manualRead(url: String) = fetch(url, true)
 
 /** Asks a feed again, throwing [Unchanged] if it has nothing new. */
 fun revisit(known: Scout): Pair<Parsed, Page> {
+    if (isPage(known.url)) checkRobots(known.url)
     val page = fetch(known.url, known = known)
-    return parseFeed(page.text, known.url, System.currentTimeMillis()) to page.copy(text = "")
+    return read(page.text, known.url) to page.copy(text = "")
 }
 
-fun fetchFeed(url: String, autodetect: Boolean = false): Pair<String, Parsed> {
-    val page = fetch(url).text
-    val now = System.currentTimeMillis()
-    return try {
-        url to parseFeed(page, url, now)
-    } catch (e: IllegalArgumentException) {
-        if (!autodetect) throw e
-        val found = normalize(findFeed(page, url) ?: throw e)
-        found to parseFeed(fetch(found).text, found, now)
+private fun read(text: String, url: String) =
+    if (isPage(url)) parsePage(text, url) else parseFeed(text, url, System.currentTimeMillis())
+
+/** Works out how to follow an address: as a feed, through the feed it names or keeps in the usual place, or as a list of headlines. */
+fun findSource(url: String): Pair<String, Parsed> {
+    val page = fetch(url)
+    runCatching { return url to read(page.text, url) }
+    findFeed(page.text, page.url)?.let { named ->
+        runCatching { val found = normalize(named); return found to read(fetch(found).text, found) }
     }
+    val address = page.url.toHttpUrlOrNull() ?: throw IOException("Invalid address")
+    val folder = address.encodedPath.trimEnd('/')
+    for (path in listOf("$folder/feed", "$folder/rss.xml", "$folder/feed.xml", "$folder/atom.xml", "$folder/index.xml").distinct()) {
+        val guess = address.newBuilder().encodedPath(path).query(null).build().toString()
+        try {
+            return guess to read(fetch(guess).text, guess)
+        } catch (e: Refused) {
+            if (e.code == 429 || e.code == 503) throw e
+        } catch (e: IllegalArgumentException) { // A page, not a feed.
+        } catch (e: IOException) { // Redirected somewhere odd.
+        }
+    }
+    checkRobots(page.url)
+    val listing = asPage(page.url)
+    return listing to read(page.text, listing)
 }
 
-fun fetchArticle(url: String): String? {
+private val robots = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
+
+/** Index pages are read on a schedule, so they follow the site's rules for robots. */
+private fun checkRobots(url: String) {
+    val address = url.toHttpUrlOrNull() ?: throw IOException("Invalid address")
+    val now = System.currentTimeMillis()
+    val rules = robots[address.host]?.takeIf { now - it.first < 86_400_000 }?.second ?: try {
+        fetch(address.newBuilder().encodedPath("/robots.txt").query(null).fragment(null).build().toString()).text
+    } catch (e: Refused) {
+        if (e.code !in 400..499 || e.code == 429) throw e
+        ""
+    }.also { robots[address.host] = now to it }
+    if (!robotsAllow(rules, address.encodedPath + (address.encodedQuery?.let { "?$it" } ?: ""))) throw OffLimits()
+}
+
+fun fetchArticle(url: String): Pair<String, String?>? {
     val page = manualRead(url)
-    return extractArticle(page.text, page.url)
+    return extractArticle(page.text, page.url)?.let { it to leadImage(page.text, page.url) }
 }
 
 fun openLink(context: Context, url: String) {

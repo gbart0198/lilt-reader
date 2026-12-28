@@ -96,11 +96,11 @@ private fun Story.reacted() = when {
 }
 
 /** What the reader makes of each kind of story, learned in the order they reacted. */
-internal class Tastes(stories: List<Story>) {
+internal class Tastes(stories: List<Story>, samples: List<Story> = emptyList()) {
     // Words a feed repeats in story after story say nothing about one of them. Counting them
     // against it would punish the feed.
     private val refrains = stories.filter { it.interest() < 0 }.map { it.feedUrl }.toSet().let { turned ->
-        stories.filter { it.feedUrl in turned }.groupBy { it.feedUrl }.mapValues { (_, all) ->
+        (stories + samples).filter { it.feedUrl in turned && !it.dismissed }.distinctBy { it.id }.groupBy { it.feedUrl }.mapValues { (_, all) ->
             val counts = all.asSequence().flatMap { it.terms() }.groupingBy { it }.eachCount()
             counts.filterValues { all.size >= 5 && it > all.size * .3 }.keys
         }
@@ -148,10 +148,10 @@ fun turnedDown(story: Story, stories: List<Story>): List<String> {
 private data class Ranked(val entry: Entry, val score: Double, val reason: String, val explore: Boolean)
 
 /** Everything the reader's own feeds and reactions say, as used to rank stories and to choose feeds. */
-internal class Profile(stories: List<Story>, feeds: List<Feed>) {
+internal class Profile(stories: List<Story>, feeds: List<Feed>, samples: List<Story> = emptyList()) {
     val topics = Signals()
     val publishers = Signals()
-    val tastes = Tastes(stories)
+    val tastes = Tastes(stories, samples)
     val engaged = mutableMapOf<String, Int>()
     val subscriptionWords = mutableSetOf<String>()
 

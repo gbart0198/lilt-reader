@@ -71,6 +71,8 @@ fun Reader(
         }
     }
     var more by remember { mutableStateOf(false) }
+    var published by rememberSaveable { mutableStateOf<String?>(null) }
+    published?.let { PublishedPage(it, palette.page, palette.ink) { published = null } }
     var leaving by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
     val report by rememberUpdatedState(onProgress)
@@ -132,6 +134,10 @@ fun Reader(
                     shape = RoundedCornerShape(20.dp), containerColor = palette.page) {
                     Column(Modifier.widthIn(min = 212.dp).padding(horizontal = 18.dp)) {
                         Action("share-2", "Share article", palette) { more = false; share(context, story) }
+                        if (canRequestArticle(story.link)) Action("globe", "View as published", palette) {
+                            more = false
+                            published = story.link
+                        }
                         if (story.link.isNotEmpty()) Action("external-link", "Open original", palette) {
                             more = false
                             openLink(context, story.link)
@@ -189,7 +195,7 @@ fun Reader(
                             Pill("Read HN discussion", palette, { conversation = true }, "messages")
                         }
                         HorizontalDivider(Modifier.padding(vertical = 22.dp), color = palette.rule)
-                        RichText(story, feed.topic, reading, palette.ink, palette.accent)
+                        RichText(story, feed.topic, reading, palette.ink, palette.accent) { published = it }
                     }
                 }
                 AnimatedVisibility(canExpand || loading) {

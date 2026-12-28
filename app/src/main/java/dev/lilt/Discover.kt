@@ -69,7 +69,12 @@ fun Discover(vm: Shelf) {
         pager.requestScrollToPage(0)
         snapshotFlow { vm.picks.getOrNull(pager.settledPage)?.story?.id }.collect { id ->
             vm.currentPick = id
-            if (id != null) vm.extend(vm.picks.lastIndex - pager.settledPage)
+        }
+    }
+    LaunchedEffect(pager.settledPage, vm.picks.size, social) {
+        if (!social && vm.picks.isNotEmpty()) while (true) {
+            vm.extend(vm.picks.lastIndex - pager.settledPage)
+            kotlinx.coroutines.delay(10_000)
         }
     }
     LaunchedEffect(vm.currentPick, social) {

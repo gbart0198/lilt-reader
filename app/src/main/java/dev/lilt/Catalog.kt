@@ -1,7 +1,8 @@
 package dev.lilt
 
 // What For You may draw on. Being listed here costs nothing: scout() decides which few feeds are worth a request.
-// The first feed of a topic is the one Welcome follows for it. Checked with parseFeed on 28 December 2026.
+// The first feed of a topic is the one Welcome follows for it. All were read successfully on 28 December 2026.
+// "#page" marks a site without a feed, whose index page is read instead (see Listing.kt).
 private const val LISTING = """
 # Technology
 Ars Technica | https://feeds.arstechnica.com/arstechnica/index
@@ -41,6 +42,7 @@ Guardian Technology | https://www.theguardian.com/technology/rss
 BBC Technology | https://feeds.bbci.co.uk/news/technology/rss.xml
 XDA | https://www.xda-developers.com/feed/
 Liliputing | https://liliputing.com/feed/
+Apple Newsroom | https://www.apple.com/newsroom/rss-feed.rss
 # Science
 Quanta Magazine | https://www.quantamagazine.org/feed/
 ScienceAlert | https://www.sciencealert.com/feed
@@ -66,6 +68,9 @@ MIT News | https://news.mit.edu/rss/feed
 Futurity | https://www.futurity.org/feed/
 SciTechDaily | https://scitechdaily.com/feed/
 Science Magazine | https://www.science.org/rss/news_current.xml
+Our World in Data | https://ourworldindata.org/atom.xml
+National Geographic | https://www.nationalgeographic.com/science#page
+BBC Future | https://www.bbc.com/future#page
 # Culture
 Open Culture | https://www.openculture.com/feed
 The Public Domain Review | https://publicdomainreview.org/rss.xml
@@ -85,6 +90,8 @@ PetaPixel | https://petapixel.com/feed/
 Aperture | https://aperture.org/feed/
 Feature Shoot | https://www.featureshoot.com/feed/
 Language Log | https://languagelog.ldc.upenn.edu/nll/?feed=rss2
+Hyperallergic | https://hyperallergic.com/latest/rss/
+The Pudding | https://pudding.cool/feed/index.xml
 # Design
 Colossal | https://www.thisiscolossal.com/feed/
 Creative Boom | https://www.creativeboom.com/feed/
@@ -102,6 +109,7 @@ Nielsen Norman Group | https://www.nngroup.com/feed/rss/
 UX Collective | https://uxdesign.cc/feed
 Remodelista | https://www.remodelista.com/feed/
 99% Invisible | https://feeds.simplecast.com/BqbsxVfO
+It's Nice That | https://feeds2.feedburner.com/itsnicethat/SlXC
 # Nature
 Mongabay | https://news.mongabay.com/feed/
 Grist | https://grist.org/feed/
@@ -143,6 +151,7 @@ Quillette | https://quillette.com/rss/
 Slate | https://slate.com/feeds/all.rss
 Guardian Long Read | https://www.theguardian.com/news/series/the-long-read/rss
 Hidden Brain | https://hiddenbrain.org/feed/
+Quanta Mathematics | https://www.quantamagazine.org/mathematics/feed/
 # World
 BBC News | https://feeds.bbci.co.uk/news/world/rss.xml
 The Guardian | https://www.theguardian.com/world/rss
@@ -168,6 +177,7 @@ The Independent | https://www.independent.co.uk/news/world/rss
 Bellingcat | https://www.bellingcat.com/feed/
 Sky News | https://feeds.skynews.com/feeds/rss/world.xml
 The Japan Times | https://www.japantimes.co.jp/feed/
+Pew Research Center | https://www.pewresearch.org/feed/
 # Engineering
 Simon Willison | https://simonwillison.net/atom/everything/
 Lobsters | https://lobste.rs/rss
@@ -241,6 +251,31 @@ Bartosz Ciechanowski | https://ciechanow.ski/atom.xml
 Mitchell Hashimoto | https://mitchellh.com/feed.xml
 antirez | https://antirez.com/rss
 Lil'Log | https://lilianweng.github.io/index.xml
+Linear | https://linear.app/rss/now.xml
+Modal | https://modal.com/blog/atom.xml
+Temporal | https://temporal.io/blog/feed.xml
+PostHog | https://posthog.com/rss.xml
+Neon | https://neon.com/blog/rss.xml
+TigerBeetle | https://tigerbeetle.com/blog/atom.xml
+Bun | https://bun.com/rss.xml
+Deno | https://deno.com/feed
+Astral | https://astral.sh/blog/rss.xml
+Oxide | https://oxide.computer/blog/feed
+Databricks | https://www.databricks.com/feed
+Grafana Labs | https://grafana.com/blog/index.xml
+Heroku | https://www.heroku.com/blog/feed/
+Hillel Wayne | https://buttondown.com/hillelwayne/rss
+Marc Brooker | https://brooker.co.za/blog/rss.xml
+All Things Distributed | https://www.allthingsdistributed.com/atom.xml
+ByteByteGo | https://blog.bytebytego.com/feed
+Matklad | https://matklad.github.io/feed.xml
+Anthropic Engineering | https://www.anthropic.com/engineering#page
+Notion | https://www.notion.com/blog/topic/tech#page
+Asana Engineering | https://asana.com/inside-asana/engineering-spotlight#page
+Retool | https://retool.com/blog#page
+Turso | https://turso.tech/blog#page
+Antithesis | https://antithesis.com/blog/#page
+Warp | https://www.warp.dev/blog#page
 # AI
 Google DeepMind | https://deepmind.google/blog/rss.xml
 OpenAI News | https://openai.com/news/rss.xml
@@ -254,6 +289,12 @@ MIT News AI | https://news.mit.edu/rss/topic/artificial-intelligence2
 Understanding AI | https://www.understandingai.org/feed
 Latent Space | https://www.latent.space/feed
 Google Research | https://research.google/blog/rss/
+Mistral AI | https://mistral.ai/news/rss
+METR | https://metr.org/feed.xml
+Apple Machine Learning | https://machinelearning.apple.com/rss.xml
+Anthropic News | https://www.anthropic.com/news#page
+Anthropic Research | https://www.anthropic.com/research#page
+Cursor | https://cursor.com/blog#page
 # Space
 Space.com | https://www.space.com/feeds/all
 Universe Today | https://www.universetoday.com/feed
@@ -440,6 +481,7 @@ Make: | https://makezine.com/feed/
 The Art of Manliness | https://www.artofmanliness.com/feed/
 Guardian Life and Style | https://www.theguardian.com/lifeandstyle/rss
 Psychology Today | https://www.psychologytoday.com/us/front/feed
+McSweeney's | https://feeds.feedburner.com/mcsweeneys
 """
 
 val catalog: List<Feed> = buildList {

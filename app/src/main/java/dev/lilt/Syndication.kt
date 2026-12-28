@@ -15,15 +15,17 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private const val BODY_LIMIT = 120_000
+private const val BODY_LIMIT = 300_000
 private val tracker = Regex("""(?i)(?:^|[./_?&=-])(?:pixel|beacon|track(?:er|ing)?|1x1|spacer|feedflare|analytics|doubleclick|feedsportal)(?:$|[./_?&=-])""")
 private val imageFile = Regex("""(?i)\.(?:jpe?g|png|webp|avif|gif)(?:[?#]|$)""")
+internal const val DRAWING = "data:image/svg+xml;base64,"
 private val semantic = Cleaner(Safelist.none().addTags(
     "p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li",
-    "strong", "b", "i", "em", "pre", "code", "br", "img", "a"
-).addAttributes("a", "href").addAttributes("img", "src", "alt").preserveRelativeLinks(true))
+    "strong", "b", "i", "em", "pre", "code", "br", "img", "a", "figure", "figcaption", "hr", "sub", "sup", "del", "s", "mark",
+    "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "dl", "dt", "dd"
+).addAttributes("a", "href", "data-embed").addAttributes("th", "colspan").addAttributes("td", "colspan").addAttributes("img", "src", "alt").preserveRelativeLinks(true))
 
-private fun secure(raw: String, base: String): String? {
+internal fun secure(raw: String, base: String): String? {
     val value = raw.trim()
     if (value.isEmpty() || value.length > 4096 || '\\' in value) return null
     return runCatching {
@@ -40,10 +42,122 @@ private fun Element.picture(raw: String, base: String): String? {
     return secure(raw, base)?.takeUnless { tracker.containsMatchIn(it) }
 }
 
+/** The address of a picture wherever a page keeps it, preferring a size that suits a phone. */
+internal fun Element.source(base: String): String? {
+    val sets = listOf(attr("data-srcset"), attr("data-lazy-srcset"), attr("srcset")) +
+        (parent()?.takeIf { it.tagName() == "picture" }?.select("source")?.map { it.attr("srcset").ifBlank { it.attr("data-srcset") } } ?: emptyList())
+    val sized = sets.asSequence().flatMap { set ->
+        // Addresses may contain commas, so split only where a new candidate starts.
+        set.trim().split(Regex(""",\s+|(?<=\d[wx]),""")).mapNotNull { part ->
+            val bits = part.trim().split(Regex("\\s+"))
+            val size = bits.getOrNull(1) ?: "1x"
+            val width = if (size.endsWith("w")) size.dropLast(1).toIntOrNull() else size.removeSuffix("x").toDoubleOrNull()?.let { (it * 700).toInt() }
+            if (bits[0].startsWith("data:") || width == null) null else picture(bits[0], base)?.let { it to width }
+        }
+    }.toList()
+    val plain = sequenceOf("data-src", "data-original", "data-lazy-src", "data-original-src", "src")
+        .firstNotNullOfOrNull { key -> attr(key).takeUnless { it.startsWith("data:") }?.let { picture(it, base) } }
+    if (plain != null && !Regex("(?i)placeholder|blank|loading|lazy|/transparent").containsMatchIn(plain.substringAfterLast('/')) && sized.none { it.second in 1000..2000 }) return plain
+    return (sized.filter { it.second <= 1800 }.maxByOrNull { it.second } ?: sized.minByOrNull { it.second })?.first ?: plain
+}
+
+private val players = mapOf("youtube.com" to "YouTube", "youtube-nocookie.com" to "YouTube", "vimeo.com" to "Vimeo")
+private val charts = mapOf("datawrapper.dwcdn.net" to "Datawrapper", "flo.uri.sh" to "Flourish", "flourish.studio" to "Flourish",
+    "observablehq.com" to "Observable", "infogram.com" to "Infogram", "ourworldindata.org" to "Our World in Data",
+    "public.tableau.com" to "Tableau", "plotly.com" to "Plotly", "codepen.io" to "CodePen", "desmos.com" to "Desmos",
+    "geogebra.org" to "GeoGebra", "jsfiddle.net" to "JSFiddle", "codesandbox.io" to "CodeSandbox", "google.com" to "Google")
+
+/** What to call an embedded page we can show, or null for ads and trackers. */
+internal fun embedName(url: String): Pair<String, Boolean>? {
+    val host = runCatching { URI(url).host }.getOrNull() ?: return null
+    fun match(all: Map<String, String>) = all.entries.firstOrNull { host == it.key || host.endsWith("." + it.key) }?.value
+    if (host.endsWith("google.com") && !url.contains("/spreadsheets/") && !url.contains("/maps/")) return null
+    return match(players)?.let { it to false } ?: match(charts)?.let { it to true }
+}
+
+private fun figureLink(target: String, label: String) = Element("p").appendChild(Element("a").attr("href", target).attr("data-embed", label))
+
+/** Turns drawings and embeds into something that survives cleaning. Runs before scripts and hidden parts are dropped. */
+private fun keepFigures(root: Element, base: String) {
+    for (box in root.select("noscript")) {
+        val spare = Jsoup.parseBodyFragment(box.wholeText().ifBlank { box.html() }, base).selectFirst("img")
+        val place = box.parent()
+        val shown = place?.select("img")?.any { box !in it.parents() && it.source(base) != null } == true
+        if (spare?.source(base) != null && !shown) box.replaceWith(spare) else box.remove()
+    }
+    for (math in root.select(".katex-display, .katex, mjx-container, math")) {
+        if (math.parent() == null) continue
+        val tex = math.selectFirst("annotation[encoding=application/x-tex]")?.text() ?: math.attr("alttext").ifBlank { math.selectFirst("math")?.text() ?: math.text() }
+        if (tex.isNotBlank()) math.replaceWith(Element("code").text(tex.trim()))
+    }
+    for (frame in root.select("iframe")) {
+        val raw = listOf("src", "data-src", "data-lazy-src").firstNotNullOfOrNull { key -> frame.attr(key).takeIf { it.isNotBlank() && it != "about:blank" } }
+        val target = raw?.let { secure(if (it.startsWith("//")) "https:$it" else it, base) }
+        val label = target?.let(::embedName)
+        val title = frame.attr("title").trim()
+        // The publisher's own interactive: we can't tell what it is, but its title says it isn't an advert.
+        if (label == null && title.count { it == ' ' } >= 2 && !Regex("(?i)\\bads?\\b|advert|sponsor|consent|cookie|recaptcha|sign.?in|newsletter|comment").containsMatchIn(title))
+            frame.replaceWith(figureLink(base, title.take(120)))
+        else if (label == null) frame.remove()
+        else frame.replaceWith(figureLink(target, frame.attr("title").ifBlank { frame.attr("aria-label") }.take(120).ifBlank { if (label.second) "Interactive chart" else "Video" }))
+    }
+    for (svg in root.select("svg")) {
+        if (svg.parents().any { it.tagName() == "svg" }) continue
+        val picture = drawing(svg)
+        if (picture == null) svg.remove()
+        else svg.replaceWith(Element("img").attr("src", picture)
+            .attr("alt", (svg.selectFirst("title")?.text() ?: svg.attr("aria-label")).take(200)))
+    }
+    for (anchor in root.select("a")) if (anchor.text().trim() in setOf("#", "¶", "§", "🔗") && anchor.selectFirst("img") == null) anchor.remove()
+    // Drawn by a script or a style sheet, which we don't run. Its axis labels alone would read as debris,
+    // so name the chart and link to the page that shows it.
+    for (canvas in root.select("figure canvas")) canvas.replaceWith(figureLink(base, "Interactive chart"))
+    for (box in root.select("figure,[role=img]")) {
+        if (box.tagName() == "img" || box.parent() == null || box.parents().any { it.tagName() == "pre" || it.tagName() == "a" }) continue
+        if (box.selectFirst("img,picture,table,pre,blockquote,video,audio,a[data-embed]") != null) continue
+        val pieces = box.getAllElements().filter { it.ownText().isNotBlank() && it.closest("figcaption") == null }.map { it.ownText().length }
+        val chart = box.attr("role") == "img" || box.selectFirst("[role=img]") != null || (pieces.size >= 6 && pieces.average() < 14)
+        if (!chart) continue
+        val caption = box.selectFirst("figcaption")
+        val label = (sequenceOf(box) + box.select("[role=img]").asSequence()).map { it.attr("aria-label") }.firstOrNull { it.isNotBlank() }
+        box.empty().appendChild(figureLink(base, (label ?: "Chart").take(160)))
+        if (caption != null) box.appendChild(caption)
+        box.removeAttr("role")
+    }
+}
+
+/** An inline chart as a picture. Icons and anything active are left out. */
+private fun drawing(svg: Element): String? {
+    val box = svg.attr("viewBox").ifBlank { svg.attr("viewbox") }.trim().split(Regex("[\\s,]+")).mapNotNull { it.toDoubleOrNull() }
+    val width = box.getOrNull(2) ?: svg.attr("width").removeSuffix("px").toDoubleOrNull() ?: return null
+    val height = box.getOrNull(3) ?: svg.attr("height").removeSuffix("px").toDoubleOrNull() ?: return null
+    if (width < 150 || height < 60 || svg.select("path,rect,circle,line,polyline,polygon,text,ellipse").size < 4) return null
+    val copy = svg.clone()
+    copy.select("script,foreignObject,foreignobject,iframe,image,use[href^=http],animate,set").remove()
+    for (node in copy.getAllElements()) for (attribute in node.attributes().toList())
+        if (attribute.key.startsWith("on", true) || attribute.value.contains("javascript:", true)) node.removeAttr(attribute.key)
+    copy.attr("xmlns", "http://www.w3.org/2000/svg")
+    if (copy.html().contains("xlink:")) copy.attr("xmlns:xlink", "http://www.w3.org/1999/xlink")
+    copy.removeAttr("class").removeAttr("style").attr("width", width.toString()).attr("height", height.toString())
+    if (box.size < 4) copy.attr("viewBox", "0 0 $width $height")
+    val doc = org.jsoup.nodes.Document("")
+    doc.outputSettings().syntax(org.jsoup.nodes.Document.OutputSettings.Syntax.xml).prettyPrint(false)
+    doc.appendChild(copy)
+    // The HTML parser lowercases names that SVG spells in camel case.
+    val xml = doc.html().replace("viewbox=", "viewBox=").replace(Regex("(?i)(</?)(lineargradient|radialgradient|clippath|textpath)"))
+        { it.groupValues[1] + mapOf("lineargradient" to "linearGradient", "radialgradient" to "radialGradient",
+            "clippath" to "clipPath", "textpath" to "textPath").getValue(it.groupValues[2].lowercase()) }
+        .replace("currentColor", "#3b3340", true)
+    if (xml.length > 90_000) return null
+    return "data:image/svg+xml;base64," + java.util.Base64.getEncoder().encodeToString(xml.toByteArray())
+}
+
 private data class Body(val html: String, val text: String, val image: String?)
 
 private fun clean(source: String, base: String): Body {
-    val doc = Jsoup.parseBodyFragment(source.take(BODY_LIMIT), base)
+    val doc = Jsoup.parseBodyFragment(source, base)
+    keepFigures(doc.body(), base)
+    doc.select(".gutter,.lineno,.linenos,.line-numbers-rows,.line-number,button").remove()
     doc.select("script,style,noscript,iframe,object,svg,math,template,form,nav,footer,[hidden]").remove()
     // A publisher’s teaser often ends with navigation links duplicated by reader controls.
     val discussion = base.startsWith("https://news.ycombinator.com/") ||
@@ -66,10 +180,10 @@ private fun clean(source: String, base: String): Body {
         if (href == null) a.unwrap() else a.attr("href", href)
     }
     for (img in doc.select("img")) {
-        val src = sequenceOf("data-src", "data-original", "src").firstNotNullOfOrNull { img.picture(img.attr(it), base) }
+        val src = img.attr("src").takeIf { it.startsWith(DRAWING) } ?: img.source(base)
         if (src == null) img.remove() else img.attr("src", src)
     }
-    for (div in doc.select("div,section,figure,figcaption")) div.appendElement("br")
+    for (div in doc.select("div,section").filter { block -> block.parents().none { it.tagName() == "pre" || it.tagName() == "td" } }) div.appendElement("br")
     val safe = semantic.clean(doc)
     safe.outputSettings().prettyPrint(false)
     val body = safe.body()
@@ -81,7 +195,7 @@ private fun clean(source: String, base: String): Body {
             if (remaining < 0) child.remove()
         }
     }
-    return Body(body.html().trim(), body.text(), body.selectFirst("img")?.attr("src"))
+    return Body(body.html().trim(), body.text(), body.select("img").map { it.attr("src") }.firstOrNull { !it.startsWith(DRAWING) })
 }
 
 private fun Element.named(vararg names: String): Element? = names.firstNotNullOfOrNull { name ->
@@ -99,7 +213,7 @@ private val rssDates = listOf(DateTimeFormatter.RFC_1123_DATE_TIME,
     DateTimeFormatter.ofPattern("d MMM uuuu HH:mm:ss z", Locale.US),
     DateTimeFormatter.ofPattern("d MMM uuuu HH:mm:ss XXX", Locale.US))
 
-private fun date(raw: String): Long? {
+internal fun date(raw: String): Long? {
     val value = raw.trim().take(100)
     if (value.isBlank()) return null
     val rss = value.substringAfter(", ").substringBefore(" (")
@@ -109,7 +223,7 @@ private fun date(raw: String): Long? {
         ?: runCatching { LocalDate.parse(value).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli() }.getOrNull()
 }
 
-private fun digest(feed: String, key: String): String {
+internal fun digest(feed: String, key: String): String {
     val bytes = MessageDigest.getInstance("SHA-256").digest("$feed\u0000$key".toByteArray())
     return bytes.joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
 }
@@ -235,6 +349,9 @@ private fun Element.outerMatches(selector: String): List<Element> {
     return matches.filter { node -> node.parents().none { it in matches } }
 }
 
+fun leadImage(html: String, url: String): String? = Jsoup.parse(html.take(200_000), url)
+    .selectFirst("meta[property=og:image],meta[name=twitter:image]")?.attr("content")?.let { secure(it, url) }
+
 fun extractArticle(html: String, url: String): String? {
     if (html.length > 3_000_000) return null
     val doc = Jsoup.parse(html, url)
@@ -242,14 +359,24 @@ fun extractArticle(html: String, url: String): String? {
     val page = doc.body()
     if (page.getAllElements().size > 30_000) return null
     if (page.selectFirst("[data-paywall],.paywall,#paywall,body[hidden],body[aria-hidden=true]") != null) return null
+    keepFigures(page, url)
     page.select(DISCARD).remove()
-    if (page.selectFirst("input[type=password]") != null || !visibleArticleTree(page) ||
-        page.parent() == null || wallText.containsMatchIn(page.text())) return null
+    // Many open pages carry a sign-in box somewhere. It only means a gate when there is little else to read.
+    val open = page.select("p").sumOf { it.text().length } > 3000
+    if ((!open && page.selectFirst("input[type=password]") != null) || !visibleArticleTree(page) || page.parent() == null) return null
+    val wall = wallText.findAll(page.text()).map { it.value.lowercase() }
+    if (wall.any { phrase -> !open || " to " in phrase || " for " in phrase || "limit" in phrase }) return null
     page.select("header,form,.login,.post-navigation").remove()
 
     // Never pool paragraphs from different cards in a listing.
-    val articles = page.outerMatches("article,[role=article]")
-    if (articles.size > 1) return null
+    var articles = page.outerMatches("article,[role=article]")
+    if (articles.size > 1) {
+        // One long article above a few teasers is still that article.
+        val lengths = articles.map { it.text().length }
+        val longest = lengths.indices.maxBy { lengths[it] }
+        if (lengths[longest] < 1500 || lengths.filterIndexed { i, _ -> i != longest }.any { it * 5 > lengths[longest] }) return null
+        articles = listOf(articles[longest])
+    }
     val scope = articles.singleOrNull() ?: page.outerMatches("main,[role=main]").singleOrNull() ?: page
     val bodies = scope.outerMatches(STORY_BODY)
     if (bodies.size > 1 && ((articles.isEmpty() && bodies.any { it.parent() != bodies.first().parent() }) ||
@@ -288,7 +415,7 @@ fun extractArticle(html: String, url: String): String? {
     val selected = if (identified || scope.tagName() == "p") roots else listOf(scores.maxByOrNull { it.value }?.key ?: scope)
     if (selected.any { it.tagName() == "html" || it.tagName() == "#root" }) return null
     val source = selected.joinToString("\n") { it.outerHtml() }
-    if (source.length > BODY_LIMIT) return null
+    if (source.length > 1_500_000) return null
     val result = clean(source, url)
     return result.html.takeIf { result.text.length >= 80 }
 }

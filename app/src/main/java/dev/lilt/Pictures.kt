@@ -63,7 +63,7 @@ fun ReaderPhoto(s: Story, topic: String, modifier: Modifier, inline: Boolean = f
     if (show) Dialog({ show = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         var zoom by remember { mutableFloatStateOf(1f) }
         var offset by remember { mutableStateOf(Offset.Zero) }
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier.fillMaxSize().background(if (isDrawing(url)) Color.White else Color.Black)) {
             AsyncImage(url, s.title, Modifier.fillMaxSize().pointerInput(Unit) {
                 detectTransformGestures { _, pan, scale, _ ->
                     val next = (zoom * scale).coerceIn(1f, 6f)

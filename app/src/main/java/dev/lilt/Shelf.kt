@@ -89,6 +89,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
     var curating by mutableStateOf(false)
         private set
     private var lastCuration = 0L
+    private var lastAttempt = 0L
     private var rankJob: Job? = null
 
     init {
@@ -152,17 +153,18 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         following.forEach { feed -> viewModelScope.launch { sync(feed) } }
     }
 
-    private suspend fun sync(feed: Feed, showNow: Boolean = true, whole: Boolean = false) {
-        if (feed.url in fetching) return
+    /** False when there was no answer at all, which may only mean that we are offline. */
+    private suspend fun sync(feed: Feed, showNow: Boolean = true): Boolean {
+        if (feed.url in fetching) return true
         fetching += feed.url
         try {
-            // Right after following, ask for everything: For You keeps only the latest few.
-            val known = (scouts[feed.url] ?: Scout(feed.url)).let { if (whole) it.copy(etag = "", modified = "") else it }
+            val known = scouts[feed.url] ?: Scout(feed.url)
             val (parsed, page) = requests.withPermit { withContext(Dispatchers.IO) { revisit(known) } }
             val followed = sources[feed.url]?.followed == true
             withContext(disk) {
                 if (followed) archive.cache(feed.url, parsed.stories)
-                else archive.cache(feed.url, parsed.stories.sortedByDescending { it.published }.take(12), 12)
+                else archive.cache(feed.url, parsed.stories.sortedByDescending { it.published }.take(12), 12,
+                    picks.map { it.story.id })
             }
             note(feed.url) { it.checked(System.currentTimeMillis(), parsed.stories, page.etag, page.modified) }
             if (showNow || followed) reload()
@@ -172,12 +174,13 @@ class Shelf(app: Application) : AndroidViewModel(app) {
             failed -= feed.url
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            val now = System.currentTimeMillis()
-            note(feed.url) { if (e is IOException && e !is Refused) it.unreachable(now) else it.failed(now) }
             failed += feed.url
+            if (e is IOException && e !is Refused && e !is OffLimits) return false
+            note(feed.url) { it.failed(System.currentTimeMillis()) }
         } finally {
             fetching -= feed.url
         }
+        return true
     }
 
     private suspend fun note(url: String, change: (Scout) -> Scout) {
@@ -186,17 +189,29 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         withContext(disk) { archive.scout(updated) }
     }
 
+    var mutedTopics by mutableStateOf(prefs.getStringSet("muted", null).orEmpty().toSet())
+        private set
+
     fun inForYou(feed: Feed): Boolean {
         val role = scouts[feed.url]?.role ?: 0
-        return role > 0 || role == 0 && feed.url in catalogUrls
+        return role > 0 || role == 0 && feed.url in catalogUrls && feed.topic !in mutedTopics
     }
 
-    /** Lets For You draw on these feeds, or keeps them out. Following is separate. */
-    fun offer(chosen: List<Feed>, on: Boolean) {
-        val updated = chosen.map { (scouts[it.url] ?: Scout(it.url)).copy(role = if (!on) -1 else if (it.url in catalogUrls) 0 else 1) }
-        scouts = scouts + updated.associateBy { it.url }
+    /** Lets For You draw on a feed, or keeps it out. Following is separate. */
+    fun offer(feed: Feed, on: Boolean) {
         lastCuration = 0
-        viewModelScope.launch { withContext(disk) { updated.forEach(archive::scout) } }
+        val plain = feed.url in catalogUrls && feed.topic !in mutedTopics
+        viewModelScope.launch { note(feed.url) { it.copy(role = if (!on) -1 else if (plain) 0 else 1) } }
+    }
+
+    /** Switches a whole topic without forgetting which of its feeds were left out one by one. */
+    fun offerTopic(topic: String, on: Boolean) {
+        lastCuration = 0
+        mutedTopics = if (on) mutedTopics - topic else mutedTopics + topic
+        prefs.edit { putStringSet("muted", mutedTopics) }
+        if (!on) viewModelScope.launch {
+            for (f in feeds) if (f.topic == topic && f.url in catalogUrls && scouts[f.url]?.role == 1) note(f.url) { it.copy(role = 0) }
+        }
     }
 
     fun follow(feed: Feed) {
@@ -205,8 +220,13 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         if (!updated.followed && filter == updated.url) filter = null
         viewModelScope.launch {
             withContext(disk) { archive.follow(updated) }
+            if (updated.followed) {
+                // For You kept only the latest few. Show those now, and ask for the rest as if for the first time.
+                note(updated.url) { it.copy(etag = "", modified = "") }
+                reload()
+            }
             if (section == Section.Discover) rerank(currentPick)
-            if (updated.followed) sync(updated, whole = true)
+            if (updated.followed) sync(updated)
         }
     }
 
@@ -224,7 +244,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         adding = true
         viewModelScope.launch {
             try {
-                val (found, parsed) = withContext(Dispatchers.IO) { fetchFeed(url, true) }
+                val (found, parsed) = withContext(Dispatchers.IO) { findSource(url) }
                 val feed = (sources[found] ?: Feed(found, parsed.name.take(80), "Personal"))
                     .let { if (toInbox) it.copy(followed = true) else it }
                 withContext(disk) {
@@ -238,14 +258,19 @@ class Shelf(app: Application) : AndroidViewModel(app) {
                 if (toInbox) {
                     filter = found
                     section = Section.Inbox
-                } else {
-                    offer(listOf(feed), true)
+                } else if (feed.followed) tell("You already follow ${feed.name}")
+                else {
+                    offer(feed, true)
                     tell("${feed.name} is now part of For You")
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                addError = if (e is IOException) "Couldn’t reach that source. Check the address or your connection."
-                    else "No readable RSS or Atom feed found. Try a direct feed address."
+                addError = when (e) {
+                    is OffLimits -> "This site asks apps not to read that page."
+                    is Refused -> "The site turned Lilt away. It may not allow reading apps."
+                    is IOException -> "Couldn’t reach that source. Check the address or your connection."
+                    else -> "Couldn’t find a feed or a list of articles there. Try the page that lists its articles."
+                }
             } finally {
                 adding = false
             }
@@ -270,7 +295,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
 
     /** Looks at the next few feeds when the reader nears the end of the deck. */
     fun extend(remaining: Int) {
-        if (remaining < 8 && System.currentTimeMillis() - lastCuration > 30_000) curate()
+        if (remaining < 8 && System.currentTimeMillis() - lastAttempt > 30_000) curate()
     }
 
     private fun forYou() = feeds.filter { !it.followed && inForYou(it) }
@@ -278,15 +303,17 @@ class Shelf(app: Application) : AndroidViewModel(app) {
     private fun curate() {
         if (curating || !ready) return
         curating = true
+        lastAttempt = System.currentTimeMillis()
         viewModelScope.launch {
             val corpus = stories
             val known = feeds
             val pool = withContext(Dispatchers.Default) {
                 scout(Profile(corpus, known), forYou(), scouts, System.currentTimeMillis())
             }
+            val silent = mutableListOf<Feed>()
             coroutineScope {
                 for (feed in pool) launch {
-                    sync(feed, false)
+                    if (!sync(feed, false)) silent += feed
                     if (picks.isEmpty()) {
                         reload()
                         rerank()
@@ -294,7 +321,12 @@ class Shelf(app: Application) : AndroidViewModel(app) {
                 }
             }
             reload()
-            if (pool.isEmpty() || pool.any { it.url !in failed }) lastCuration = System.currentTimeMillis()
+            // When nobody answers, it's us. Otherwise a silent site is a broken one.
+            if (silent.size < pool.size || pool.isEmpty()) {
+                val now = System.currentTimeMillis()
+                for (feed in silent) note(feed.url) { it.failed(now) }
+                lastCuration = now
+            }
             curating = false
             rerank(currentPick)
         }
@@ -310,7 +342,8 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         rankJob = viewModelScope.launch {
             val ranked = withContext(Dispatchers.Default) {
                 val now = System.currentTimeMillis()
-                val profile = Profile(corpus, known)
+                val turned = corpus.filter { it.dismissed }.mapTo(HashSet()) { it.feedUrl }
+                val profile = Profile(corpus, known, withContext(disk) { archive.samples(turned) })
                 val urls = shortlist(profile, pool, notes).map { it.url }
                 val ids = corpus.mapTo(HashSet()) { it.id }
                 val fresh = withContext(disk) { archive.candidates(urls, now) }.filter { it.id !in ids }
@@ -397,6 +430,8 @@ class Shelf(app: Application) : AndroidViewModel(app) {
             threadId = thread
             expanded = full
             article = updated.copy(html = html)
+            // An index page has only the headline. Opening the story is asking for the rest.
+            if (isPage(s.feedUrl) && !full && canRequestArticle(s.link)) expand(updated.copy(html = html))
         }
     }
 
@@ -415,17 +450,24 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         fetchingText = s.id
         viewModelScope.launch {
             try {
-                val html = withContext(Dispatchers.IO) {
-                    fetchArticle(s.link)?.takeIf {
-                        Jsoup.parse(it).text().length > Jsoup.parse(s.html).text().length
-                    }
+                val found = withContext(Dispatchers.IO) {
+                    val request = { fetchArticle(s.link) }
+                    try { request() } catch (e: ReadDeclined) {
+                        // Only our own spacing between requests to one site: wait it out.
+                        if (e.wait == 0L) throw e
+                        delay(e.wait + 50)
+                        request()
+                    }?.takeIf { (html, _) -> Jsoup.parse(html).text().length > Jsoup.parse(s.html).text().length }
                 }
-                if (html == null) {
+                if (found == null) {
                     if (article?.id == s.id) tell("No longer version found. Try Open original.")
                 } else {
-                    withContext(disk) { archive.expand(s.id, html) }
+                    val (html, image) = found
+                    withContext(disk) { archive.expand(s.id, html, image) }
+                    val illustrated = byId[s.id]?.takeIf { it.image == null && image != null }?.copy(image = image)
+                    if (illustrated != null) stories = stories.map { if (it.id == s.id) illustrated else it }
                     if (article?.id == s.id) {
-                        article = article?.copy(html = html)
+                        article = article?.copy(html = html, image = article?.image ?: image)
                         expanded = true
                     }
                 }

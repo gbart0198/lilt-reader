@@ -21,7 +21,8 @@ fun canRequestArticle(link: String): Boolean {
     return true
 }
 
-class ReadDeclined(message: String) : IOException(message)
+/** [wait]: how long until asking again is fine, when it is only a matter of pacing. */
+class ReadDeclined(message: String, val wait: Long = 0L) : IOException(message)
 
 // One deliberate tap at a time. The client checks redirects against the same policy.
 // A temporary refusal is remembered across restarts. A server can ask for even longer.
@@ -55,7 +56,7 @@ internal class ReadBudget(
         if (delay > 0) {
             val message = if (delay > 60_000L) "This site is paused. Open the original instead."
                 else "Please wait a moment before requesting this site again."
-            throw ReadDeclined(message)
+            throw ReadDeclined(message, if (delay <= 15_000L) delay else 0L)
         }
         put(host, now + if (host == "hn.algolia.com") 3_000L else 15_000L)
     }
