@@ -14,6 +14,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.Buffer
+import org.jsoup.Jsoup
 import java.io.IOException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
@@ -104,7 +105,10 @@ fun normalize(raw: String): String {
     return url.newBuilder().fragment(null).build().toString()
 }
 
-data class Page(val url: String, val text: String, val etag: String = "", val modified: String = "")
+data class Page(val url: String, val text: String, val etag: String = "", val modified: String = "", val keep: Boolean = true)
+
+/** A story's full text. Without [keep] it may be shown now, but not stored. */
+class FullText(val html: String, val image: String?, val keep: Boolean)
 class Unchanged : IOException("Not modified")
 class OffLimits : IOException("This site asks apps not to read this page")
 class Refused(val code: Int) : IOException("Publisher returned $code")
@@ -124,9 +128,6 @@ private fun fetch(url: String, manual: Boolean = false, known: Scout? = null): P
         if (manual && media != null && media.subtype !in setOf("html", "xhtml+xml", "json")) {
             throw ReadDeclined("This format needs a browser. Open the original instead.")
         }
-        if (manual && result.headers("X-Robots-Tag").any { it.contains("noarchive", true) }) {
-            throw ReadDeclined("This publisher asks not to keep a copy.")
-        }
         val charset = media?.charset() ?: Charsets.UTF_8
         val source = result.body.source()
         val bytes = Buffer()
@@ -134,13 +135,14 @@ private fun fetch(url: String, manual: Boolean = false, known: Scout? = null): P
         while (bytes.size <= max) {
             if (source.read(bytes, 32_768) == -1L) break
         }
-        if (bytes.size > max) throw IOException("Document too large")
+        if (bytes.size > max) throw Refused(413)
         val text = bytes.readString(charset)
         if (manual && media?.subtype != "json" &&
             (result.header("cf-mitigated") == "challenge" || challengePage(text))) {
             budget.finish(result.request.url.host.trimEnd('.'), 403, null, System.currentTimeMillis())
         }
-        Page(result.request.url.toString(), text, result.header("ETag").orEmpty(), result.header("Last-Modified").orEmpty())
+        Page(result.request.url.toString(), text, result.header("ETag").orEmpty(), result.header("Last-Modified").orEmpty(),
+            result.headers("X-Robots-Tag").none { it.contains("noarchive", true) })
     }
 }
 
@@ -201,10 +203,20 @@ private fun checkRobots(url: String) {
     if (!robotsAllow(rules, address.encodedPath + (address.encodedQuery?.let { "?$it" } ?: ""))) throw OffLimits()
 }
 
-fun fetchArticle(url: String): Pair<String, String?>? {
+fun fetchArticle(url: String, title: String): FullText? {
     val page = manualRead(url)
-    return extractArticle(page.text, page.url)?.let { it to leadImage(page.text, page.url) }
+    // A dead link often leads to the front page. That isn't the story.
+    fun depth(address: String) = address.substringAfter("://").substringBefore('?').trim('/').count { it == '/' }
+    if (depth(page.url) < depth(url) && !sameStory(page.text, title)) return null
+    return extractArticle(page.text, page.url)?.let {
+        FullText(it, leadImage(page.text, page.url), page.keep && mayKeep(page.text))
+    }
 }
+
+/** The same, from a page the reader opened in the app. Asks the site for nothing, and is never stored. */
+fun articleSeen(html: String, url: String, title: String): FullText? =
+    if (challengePage(html) || !sameStory(html, title)) null
+    else extractArticle(html, url, seen = true)?.takeIf { Jsoup.parse(it).text().length > 600 }?.let { FullText(it, leadImage(html, url), false) }
 
 fun openLink(context: Context, url: String) {
     if (!url.startsWith("https://")) return

@@ -22,7 +22,7 @@ fun canRequestArticle(link: String): Boolean {
 }
 
 /** [wait]: how long until asking again is fine, when it is only a matter of pacing. */
-class ReadDeclined(message: String, val wait: Long = 0L) : IOException(message)
+class ReadDeclined(message: String, val wait: Long = 0L, val closed: Boolean = false) : IOException(message)
 
 // One deliberate tap at a time. The client checks redirects against the same policy.
 // A temporary refusal is remembered across restarts. A server can ask for even longer.
@@ -66,7 +66,7 @@ internal class ReadBudget(
         val until = pauseUntil(status, retry, now)
         if (until > get(host)) put(host, until)
         if (until > now && status !in 200..299) {
-            throw ReadDeclined("The site asked us to stop. Open the original instead.")
+            throw ReadDeclined("The site asked us to stop. Open the original instead.", closed = status in setOf(401, 402, 403, 451))
         }
     }
 }

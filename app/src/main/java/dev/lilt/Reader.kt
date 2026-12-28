@@ -9,8 +9,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -44,10 +42,10 @@ private data class ReaderPalette(val page: Color, val ink: Color, val accent: Co
 @Composable
 private fun colors(paper: Paper): ReaderPalette {
     val target = when {
-        paper == Paper.Night || (paper == Paper.Auto && isSystemInDarkTheme()) ->
-            ReaderPalette(Color(0xFF211D26), Color(0xFFF6ECE6), Color(0xFFFFA695))
+        paper == Paper.Night || (paper == Paper.Auto && LocalDark.current) ->
+            LocalLook.current.dark.let { ReaderPalette(it.page, it.ink, it.accent) }
         paper == Paper.Sepia -> ReaderPalette(Color(0xFFF3E4C9), Color(0xFF39261F), Color(0xFF89391F))
-        else -> ReaderPalette(Color(0xFFFAF7F0), Color(0xFF271F2C), Color(0xFF832F4F))
+        else -> LocalLook.current.light.let { ReaderPalette(it.page, it.ink, it.accent) }
     }
     return ReaderPalette(animateColorAsState(target.page).value, animateColorAsState(target.ink).value,
         animateColorAsState(target.accent).value)
@@ -56,6 +54,7 @@ private fun colors(paper: Paper): ReaderPalette {
 @Composable
 fun Reader(
     story: Story, feed: Feed, reading: Reading, loading: Boolean, canExpand: Boolean,
+    needsPage: Boolean, onText: (FullText) -> Unit,
     threadId: String?, loadDiscussion: suspend (String) -> Discussion,
     onExpand: () -> Unit, onClose: () -> Unit, onSave: () -> Unit, onLike: () -> Unit, onUnread: () -> Unit,
     onReading: (Reading) -> Unit, onProgress: (Float) -> Unit, onFollow: () -> Unit
@@ -72,7 +71,8 @@ fun Reader(
     }
     var more by remember { mutableStateOf(false) }
     var published by rememberSaveable { mutableStateOf<String?>(null) }
-    published?.let { PublishedPage(it, palette.page, palette.ink) { published = null } }
+    published?.let { PublishedPage(it, palette.page, palette.ink, palette.accent, story.title,
+        onText = if (it == story.link) { text -> onText(text); published = null } else null) { published = null } }
     var leaving by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
     val report by rememberUpdatedState(onProgress)
@@ -131,7 +131,7 @@ fun Reader(
             Box {
                 Tool("more-horizontal", "Article actions", palette.ink, { more = true })
                 DropdownMenu(expanded = more, onDismissRequest = { more = false },
-                    shape = RoundedCornerShape(20.dp), containerColor = palette.page) {
+                    shape = round(20.dp), containerColor = palette.page) {
                     Column(Modifier.widthIn(min = 212.dp).padding(horizontal = 18.dp)) {
                         Action("share-2", "Share article", palette) { more = false; share(context, story) }
                         if (canRequestArticle(story.link)) Action("globe", "View as published", palette) {
@@ -165,8 +165,11 @@ fun Reader(
             }
             Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 22.dp)) {
                 Row(Modifier.padding(top = 16.dp).heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(feed.topic.ifBlank { feed.name }.uppercase(), Modifier.weight(1f),
-                        color = palette.accent, style = label(12).copy(letterSpacing = 1.45.sp))
+                    Box(Modifier.weight(1f)) {
+                        val caps = LocalLook.current.caps
+                        Text(feed.topic.ifBlank { feed.name }.let { if (caps) it.uppercase() else it }, color = palette.accent,
+                            style = label(if (caps) 12 else 14).copy(letterSpacing = if (caps) 1.45.sp else 0.sp))
+                    }
                     AnimatedVisibility(!feed.followed) {
                         Pill("Follow", palette, onFollow, icon = "plus")
                     }
@@ -199,7 +202,7 @@ fun Reader(
                     }
                 }
                 if (story.preview) Column(Modifier.fillMaxWidth().padding(top = 26.dp)
-                    .background(palette.accent.copy(alpha = .075f), RoundedCornerShape(16.dp)).padding(18.dp)) {
+                    .background(palette.accent.copy(alpha = .075f), round(16.dp)).padding(18.dp)) {
                     Text("The rest is for paying subscribers", color = palette.ink, style = label(16))
                     Text("This is the free preview. If you subscribe, sign in on the page to read on.",
                         Modifier.padding(top = 4.dp, bottom = 12.dp), color = palette.muted,
@@ -208,7 +211,9 @@ fun Reader(
                 }
                 AnimatedVisibility(canExpand || loading) {
                     Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.Center) {
-                        Pill(if (loading) "Fetching full text…" else "Fetch full text", palette, onExpand,
+                        if (needsPage && !loading) Pill("Open the full story", palette, { published = story.link },
+                            prominent = true, icon = "globe")
+                        else Pill(if (loading) "Fetching full text…" else "Fetch full text", palette, onExpand,
                             prominent = true, icon = "book-open", busy = loading)
                     }
                 }
@@ -225,7 +230,7 @@ fun Reader(
 private fun ReaderBars(paper: Paper) {
     val window = LocalActivity.current?.window ?: return
     val view = LocalView.current
-    val light = paper != Paper.Night && (paper != Paper.Auto || !isSystemInDarkTheme())
+    val light = paper != Paper.Night && (paper != Paper.Auto || !LocalDark.current)
     DisposableEffect(window, view, light) {
         val bars = WindowCompat.getInsetsController(window, view)
         val status = bars.isAppearanceLightStatusBars
@@ -239,6 +244,7 @@ private fun ReaderBars(paper: Paper) {
     }
 }
 
+@Composable
 private fun label(points: Int) = TextStyle(fontFamily = Sans,
     fontSize = points.sp, lineHeight = (points + 5).sp, fontWeight = FontWeight.SemiBold)
 
@@ -247,7 +253,7 @@ private fun Tool(icon: String, title: String, tint: Color, click: () -> Unit, ac
                  enabled: Boolean = true) {
     IconButton(onClick = click, enabled = enabled, modifier = Modifier.size(48.dp)
         .semantics { contentDescription = title }) {
-        Box(Modifier.size(38.dp).background(if (active) tint.copy(alpha = .1f) else Color.Transparent, CircleShape),
+        Box(Modifier.size(38.dp).background(if (active) tint.copy(alpha = .1f) else Color.Transparent, Pill),
             contentAlignment = Alignment.Center) {
             Crossfade(icon) { Glyph(it, if (enabled) tint else tint.copy(alpha = .35f), 22.dp) }
         }
@@ -267,7 +273,7 @@ private fun Action(icon: String, title: String, p: ReaderPalette, click: () -> U
 private fun Pill(title: String, p: ReaderPalette, click: () -> Unit, icon: String,
                  prominent: Boolean = false, busy: Boolean = false) {
     val tint = if (prominent) p.page else p.accent
-    Surface(onClick = click, enabled = !busy, shape = RoundedCornerShape(16.dp),
+    Surface(onClick = click, enabled = !busy, shape = round(16.dp),
         color = if (prominent) p.accent else p.accent.copy(alpha = .075f), modifier = Modifier.heightIn(min = 46.dp)) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically) {
@@ -281,23 +287,24 @@ private fun Pill(title: String, p: ReaderPalette, click: () -> Unit, icon: Strin
 @Composable
 private fun Choices(p: ReaderPalette, titles: List<String>, current: Int, preview: Boolean = false,
                     choose: (Int) -> Unit) {
+    val thumb = LocalLook.current.bend(28.dp)
     val position by animateFloatAsState(current.coerceAtLeast(0).toFloat())
     Row(Modifier.fillMaxWidth().selectableGroup()
-        .background(p.ink.copy(alpha = .055f), RoundedCornerShape(17.dp))
+        .background(p.ink.copy(alpha = .055f), round(17.dp))
         .drawBehind {
             if (current < 0) return@drawBehind
             val step = size.width / titles.size
             val inset = 3.dp.toPx()
             val slot = if (layoutDirection == LayoutDirection.Rtl) titles.lastIndex - position else position
             drawRoundRect(p.accent, Offset(step * slot + inset, inset),
-                Size(step - 2 * inset, size.height - 2 * inset), CornerRadius(14.dp.toPx()))
+                Size(step - 2 * inset, size.height - 2 * inset), CornerRadius(thumb.toPx()))
         }, verticalAlignment = Alignment.CenterVertically) {
         titles.forEachIndexed { i, title ->
             val color by animateColorAsState(if (i == current) p.page else p.ink)
             Box(Modifier.weight(1f).heightIn(min = 48.dp)
                 .selectable(i == current, role = Role.RadioButton) { choose(i) }
                 .padding(horizontal = 5.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-                val style = if (preview && i == 0) label(18).copy(fontFamily = Display) else label(14)
+                val style = if (preview) label(15).copy(fontFamily = face(Face.entries[i])) else label(14)
                 Text(title, color = color, style = style)
             }
         }
@@ -315,8 +322,8 @@ private fun ReadingPanel(r: Reading, p: ReaderPalette, change: (Reading) -> Unit
             AnimatedContent(r.size) { Text("$it", style = label(17), color = p.ink) }
             Tool("plus", "Larger text", p.accent, { change(r.copy(size = r.size + 1)) }, enabled = r.size < 32)
         }
-        Choices(p, listOf("Serif", "Sans"), if (r.serif) 0 else 1, preview = true) {
-            change(r.copy(serif = it == 0))
+        Choices(p, listOf("Theme", "Serif", "Sans"), r.face.ordinal, preview = true) {
+            change(r.copy(face = Face.entries[it]))
         }
         Choices(p, listOf("Standard", "Spacious"), if (r.spacious) 1 else 0) {
             change(r.copy(spacious = it == 1))

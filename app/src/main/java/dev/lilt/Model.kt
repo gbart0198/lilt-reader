@@ -30,9 +30,12 @@ data class Pick(val story: Story, val reason: String)
 
 enum class Paper { Auto, Day, Sepia, Night }
 
+/** Body type: the theme's own, or always a serif or a sans. */
+enum class Face { Theme, Serif, Sans }
+
 data class Reading(
     val size: Int = 20,
-    val serif: Boolean = true,
+    val face: Face = Face.Theme,
     val spacious: Boolean = false,
     val paper: Paper = Paper.Auto
 )

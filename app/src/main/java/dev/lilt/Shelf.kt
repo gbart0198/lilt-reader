@@ -35,10 +35,28 @@ class Shelf(app: Application) : AndroidViewModel(app) {
     var setup by mutableStateOf(!prefs.getBoolean("started", false))
         private set
     var reading by mutableStateOf(Reading(
-        prefs.getInt("size", 20), prefs.getBoolean("serif", true),
+        prefs.getInt("size", 20),
+        // Before themes, serif was simply how Lilt looked. Sans was a choice.
+        prefs.getString("face", null)?.let { name -> Face.entries.firstOrNull { it.name == name } }
+            ?: if (prefs.getBoolean("serif", true)) Face.Theme else Face.Sans,
         prefs.getBoolean("space", false), Paper.valueOf(prefs.getString("paper", "Auto")!!)
     ))
         private set
+    var look by mutableStateOf(Look.entries.firstOrNull { it.name == prefs.getString("look", null) } ?: Look.Lilt)
+        private set
+    var daylight by mutableStateOf(Daylight.entries.firstOrNull { it.name == prefs.getString("daylight", null) } ?: Daylight.Auto)
+        private set
+    var dressing by mutableStateOf(false)
+
+    fun wear(chosen: Look, light: Daylight) {
+        look = chosen
+        daylight = light
+        prefs.edit {
+            putString("look", chosen.name)
+            putString("daylight", light.name)
+        }
+    }
+
     var section by mutableStateOf(Section.Inbox)
     var filter by mutableStateOf<String?>(null)
     var feeds by mutableStateOf<List<Feed>>(emptyList())
@@ -150,7 +168,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         reading = value
         prefs.edit {
             putInt("size", value.size)
-            putBoolean("serif", value.serif)
+            putString("face", value.face.name)
             putBoolean("space", value.spacious)
             putString("paper", value.paper.name)
         }
@@ -478,10 +496,16 @@ class Shelf(app: Application) : AndroidViewModel(app) {
             val updated = current.copy(readAt = now, openedAt = now)
             change(listOf(updated))
             threadId = thread
-            expanded = full
-            article = updated.copy(html = html)
-            // An index page has only the headline. Opening the story is asking for the rest.
-            if (isPage(s.feedUrl) && !full && canRequestArticle(s.link)) expand(updated.copy(html = html))
+            val shown = updated.copy(html = passing[s.id] ?: html)
+            expanded = full || s.id in passing
+            needsPage = false
+            article = shown
+            // Opening a story that is only a teaser is asking for the rest: one page, as a browser would.
+            if (!expanded && !s.preview && canRequestArticle(s.link)) {
+                if (prefs.getLong(door(s.link), 0L) > now) needsPage = true
+                else if (s.id in hopeless) needsPage = Jsoup.parse(html).text().length < 1500
+                else if (Jsoup.parse(html).text().length < if (atHome(s)) 1500 else 140) expand(shown, asked = false)
+            }
         }
     }
 
@@ -496,40 +520,91 @@ class Shelf(app: Application) : AndroidViewModel(app) {
     }
 
     private var expansion: Job? = null
+    // Text its publisher lets us show but not store. Gone when the app closes.
+    private val passing = object : LinkedHashMap<String, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 12
+    }
 
-    fun expand(s: Story) {
+    /** The open story couldn't be read here, so the reader should offer its page instead. */
+    var needsPage by mutableStateOf(false)
+        private set
+
+    // Sites that turned us away, by host: one feed may link to many sites.
+    private fun door(link: String) = "pageOnly:" + runCatching { link.toHttpUrl().host.removePrefix("www.") }.getOrDefault("")
+    private val hopeless = mutableSetOf<String>()
+
+    private fun host(address: String) = runCatching { address.substringBefore('#').toHttpUrl().host.removePrefix("www.") }.getOrDefault("")
+
+    /** Whether a story links to its publisher's own site, rather than to something they are writing about. */
+    private fun atHome(s: Story): Boolean {
+        val there = host(s.link)
+        if (isPage(s.feedUrl) || there.split('.').takeLast(2) == host(s.feedUrl).split('.').takeLast(2)) return true
+        val others = stories.filter { it.feedUrl == s.feedUrl && it.id != s.id }
+        return others.size >= 4 && others.count { host(it.link) == there } * 2 > others.size
+    }
+
+    private suspend fun show(s: Story, found: FullText) {
+        if (found.keep) withContext(disk) { archive.expand(s.id, found.html, found.image) } else passing[s.id] = found.html
+        val illustrated = byId[s.id]?.takeIf { it.image == null && found.image != null }?.copy(image = found.image)
+        if (illustrated != null) stories = stories.map { if (it.id == s.id) illustrated else it }
+        if (article?.id == s.id) {
+            article = article?.copy(html = found.html, image = article?.image ?: found.image)
+            expanded = true
+            needsPage = false
+        }
+    }
+
+    /** Uses the text of the page the reader has in front of them. */
+    fun use(s: Story, found: FullText) {
+        viewModelScope.launch { show(s, found) }
+    }
+
+    /** [asked]: by the button, so say how it went. Opening a story that is only a teaser asks quietly. */
+    fun expand(s: Story, asked: Boolean = true) {
         if (fetchingText == s.id) return
         expansion?.cancel()
         fetchingText = s.id
         expansion = viewModelScope.launch {
+            fun refused(message: String, site: Boolean) {
+                if (site) prefs.edit { putLong(door(s.link), System.currentTimeMillis() + 86_400_000L) }
+                else hopeless += s.id
+                if (article?.id != s.id) return
+                needsPage = true
+                if (asked) tell(message)
+            }
             try {
                 val found = withContext(Dispatchers.IO) {
-                    val request = { fetchArticle(s.link) }
-                    try { request() } catch (e: ReadDeclined) {
-                        // Only our own spacing between requests to one site: wait it out.
-                        if (e.wait == 0L) throw e
+                    var tries = 0
+                    while (true) try { return@withContext fetchArticle(s.link, s.title) } catch (e: ReadDeclined) {
+                        // Only our own spacing between requests to one site, or the next it leads to: wait it out.
+                        if (e.wait == 0L || ++tries > 3) throw e
                         delay(e.wait + 50)
-                        request()
-                    }?.takeIf { (html, _) -> Jsoup.parse(html).text().length > Jsoup.parse(s.html).text().length }
+                    }
+                    @Suppress("UNREACHABLE_CODE") null
                 }
-                if (found == null) {
-                    if (article?.id == s.id) tell("No longer version found. Try Open original.")
-                } else {
-                    val (html, image) = found
-                    withContext(disk) { archive.expand(s.id, html, image) }
-                    val illustrated = byId[s.id]?.takeIf { it.image == null && image != null }?.copy(image = image)
-                    if (illustrated != null) stories = stories.map { if (it.id == s.id) illustrated else it }
-                    if (article?.id == s.id) {
-                        article = article?.copy(html = html, image = article?.image ?: image)
-                        expanded = true
+                val had = Jsoup.parse(s.html).text().length
+                when {
+                    found == null -> refused("Lilt can’t read this page. Open it instead.", false)
+                    // A link blog's own words come first, then what they are about.
+                    !atHome(s) && had > 140 -> show(s, FullText(s.html + "<hr>" + found.html, found.image, found.keep))
+                    Jsoup.parse(found.html).text().length > had -> show(s, found)
+                    Jsoup.parse(found.html).text().length < had * .7 -> refused("Lilt can’t read this page. Open it instead.", false)
+                    // The feed already had it all.
+                    else -> {
+                        if (found.keep) withContext(disk) { archive.expand(s.id, s.html, found.image) } else hopeless += s.id
+                        if (article?.id == s.id) {
+                            expanded = true
+                            if (asked) tell("That’s the whole story.")
+                        }
                     }
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                if (article?.id == s.id) tell(if (e is ReadDeclined) e.message.orEmpty()
-                    else "Couldn’t fetch the article. Try Open original.")
+                if (e is ReadDeclined && e.wait == 0L || e is Refused) refused("This site doesn’t let apps read this story. Open the page instead.",
+                    e is ReadDeclined && e.closed || e is Refused && e.code in setOf(401, 402, 403, 451))
+                else if (article?.id == s.id && asked) tell("Couldn’t fetch the article. Check your connection.")
             } finally {
-                if (fetchingText == s.id) fetchingText = null
+                if (fetchingText == s.id && expansion === coroutineContext[Job]) fetchingText = null
             }
         }
     }

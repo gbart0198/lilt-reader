@@ -11,7 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.ui.window.Dialog
@@ -36,6 +35,12 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import org.json.JSONTokener
+import kotlin.coroutines.resume
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -205,6 +210,9 @@ internal fun blocks(story: Story): List<Block> {
     }
     walk(Jsoup.parseBodyFragment(story.html, story.link).body(), Block(), Run())
     while (result.lastOrNull()?.rule == true) result.removeAt(result.lastIndex)
+    // The reader has already shown the title.
+    fun String.plain() = lowercase().filter { it.isLetterOrDigit() }
+    result.take(3).firstOrNull { block -> block.heading > 0 && block.runs.joinToString("") { it.text }.plain() == story.title.plain() }?.let(result::remove)
     if (result.none { it.runs.isNotEmpty() } && story.summary.isNotBlank())
         result += Block(runs = listOf(Run(story.summary)))
     return result
@@ -214,13 +222,13 @@ internal fun blocks(story: Story): List<Block> {
 internal fun RichText(story: Story, topic: String, reading: Reading, ink: Color, accent: Color, onPage: (String) -> Unit) {
     val parts = remember(story.html, story.summary, story.image, story.link) { blocks(story) }
     val context = LocalContext.current
-    val body = if (reading.serif) Display else Sans
+    val body = face(reading.face)
     Column(verticalArrangement = Arrangement.spacedBy(if (reading.spacious) 29.dp else 20.dp)) {
         for (part in parts) {
             if (part.image.isNotEmpty()) {
                 val drawn = isDrawing(part.image)
                 ReaderPhoto(story.copy(image = part.image, title = part.alt), topic,
-                    Modifier.fillMaxWidth().heightIn(max = 480.dp).clip(RoundedCornerShape(8.dp))
+                    Modifier.fillMaxWidth().heightIn(max = 480.dp).clip(round(8.dp))
                         // Charts are drawn for white pages and often have no background of their own.
                         .then(if (drawn) Modifier.background(Color.White).padding(10.dp) else Modifier), inline = true)
                 continue
@@ -251,7 +259,7 @@ internal fun RichText(story: Story, topic: String, reading: Reading, ink: Color,
             val text = remember(part, context, linkColor) { annotate(part.runs, part.pre, linkColor, context) }
             if (part.pre) {
                 // Code keeps its lines and scrolls sideways.
-                Box(Modifier.fillMaxWidth().background(ink.copy(alpha = .055f), RoundedCornerShape(8.dp))
+                Box(Modifier.fillMaxWidth().background(ink.copy(alpha = .055f), round(8.dp))
                     .horizontalScroll(rememberScrollState()).padding(14.dp)) {
                     Text(text, softWrap = false, style = TextStyle(color = ink, fontFamily = FontFamily.Monospace,
                         fontSize = points.sp, lineHeight = (points * 1.5f).sp))
@@ -358,7 +366,7 @@ private fun Embed(url: String, title: String, ink: Color, accent: Color, onPage:
     val name = known?.first
     val chart = known?.second == true
     var open by remember(url) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.copy(alpha = .055f))) {
+    Column(Modifier.fillMaxWidth().clip(round(14.dp)).background(ink.copy(alpha = .055f))) {
         if (open) EmbeddedPage(url) { open = false }
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
                 if (chart && !open) open = true else if (known == null) onPage(url) else openLink(context, url)
@@ -382,10 +390,52 @@ private fun PauseWithApp(view: WebView?) {
     }
 }
 
+// A copy of the page without what the reader can't see on it. Empty when something stands in front of the story.
+private const val VISIBLE_PAGE = """(function(){
+  var marked = [];
+  try {
+    var all = document.body.querySelectorAll('*'), gate = false, tall = innerHeight, wide = innerWidth;
+    if (all.length > 30000) return '';
+    // A page that can't be scrolled is being held.
+    [document.documentElement, document.body].forEach(function(r) {
+      if (/hidden|clip/.test(getComputedStyle(r).overflowY) && document.body.scrollHeight > tall * 1.5) gate = true;
+    });
+    for (var i = 0; i < all.length && !gate; i++) {
+      var e = all[i], c = getComputedStyle(e), box = e.getBoundingClientRect();
+      var name = (e.getAttribute('class') || '') + ' ' + e.id + ' ' + (e.tagName === 'IFRAME' ? e.src : '');
+      // Text further down may only be waiting to fade in.
+      var faint = c.opacity === '0' && box.top < tall;
+      if (c.display === 'none' || c.visibility === 'hidden' || faint || /blur/.test(c.filter)) { marked.push(e); continue; }
+      if (c.position === 'fixed' && box.height > tall * .35 && box.width > wide * .6 && c.pointerEvents !== 'none' &&
+          box.top < tall && box.bottom > 0) gate = true;
+      if (c.position === 'fixed' && box.height > 60 && box.width > wide * .6 && box.top < tall && box.bottom > 0 &&
+          /subscri|sign in|log in|register|membership|free trial|keep reading|continue reading/i.test(e.innerText || '')) gate = true;
+      if (e.tagName !== 'P' && /pay-?wall|reg-?wall|barrier|piano|tp-(modal|container|iframe)|gateway|gated/i.test(name) &&
+          box.height > 140 && box.width > 200 && (e.innerText || '').length < 1500) gate = true;
+      if (/hidden|clip/.test(c.overflowY) && e !== document.body && e.scrollHeight > e.clientHeight * 1.4 + 40) {
+        var held = (e.innerText || '').length;
+        if (held > 1500 && e.clientHeight > 200) gate = true;
+        else if (held > 200) marked.push(e);
+      }
+    }
+    if (gate) return '';
+    marked.forEach(function(e) { e.setAttribute('data-lilt-unseen', ''); });
+    var copy = document.documentElement.cloneNode(true);
+    copy.querySelectorAll('[data-lilt-unseen]').forEach(function(e) { e.remove(); });
+    return copy.outerHTML;
+  } catch (e) { return ''; }
+  finally { marked.forEach(function(e) { e.removeAttribute('data-lilt-unseen'); }); }
+})()"""
+
 /** The page as its publisher made it, for what a reading view can't show. Only opened by a tap. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun PublishedPage(url: String, page: Color, ink: Color, onClose: () -> Unit) {
+internal fun PublishedPage(url: String, page: Color, ink: Color, accent: Color, title: String, onText: ((FullText) -> Unit)?, onClose: () -> Unit) {
+    var readable by remember { mutableStateOf<FullText?>(null) }
+    // Where the story's address led by itself, before the reader followed any link.
+    var landed by remember { mutableStateOf<String?>(null) }
+    var strayed by remember { mutableStateOf(false) }
+    var visits by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     var loading by remember { mutableStateOf(true) }
     var view by remember { mutableStateOf<WebView?>(null) }
@@ -401,6 +451,32 @@ internal fun PublishedPage(url: String, page: Color, ink: Color, onClose: () -> 
                 if (loading) CircularProgressIndicator(Modifier.padding(12.dp).size(18.dp), color = ink, strokeWidth = 2.dp)
                 Round("external-link", "Open in browser", ink) { openLink(context, url) }
             }
+            // Look again a few times: pages fill in late, and the reader may sign in or answer a banner.
+            LaunchedEffect(visits) {
+                readable = null
+                if (visits > 0 && onText != null) for (pause in listOf(900L, 2500L, 5000L, 8000L, 12_000L, 20_000L, 30_000L)) {
+                    delay(pause)
+                    val current = view ?: break
+                    val here = current.url ?: break
+                    if (listOfNotNull(url, landed).none { samePage(here, it) }) break
+                    val html = suspendCancellableCoroutine { next ->
+                        current.evaluateJavascript(VISIBLE_PAGE) { if (next.isActive) next.resume(it) }
+                    }
+                    readable = withContext(Dispatchers.Default) {
+                        runCatching { (JSONTokener(html).nextValue() as? String)?.let { articleSeen(it, here, title) } }.getOrNull()
+                    }
+                    if (readable != null) break
+                }
+            }
+            readable?.let { text ->
+                Row(Modifier.fillMaxWidth().background(accent).clickable(role = Role.Button) { onText?.invoke(text) }
+                    .heightIn(min = 52.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center) {
+                    Glyph("book-open", page, 19.dp)
+                    Text("Read it in Lilt", Modifier.padding(start = 10.dp), color = page, fontFamily = Sans,
+                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                }
+            }
             AndroidView(factory = { owner ->
                 WebView(owner).apply {
                     settings.javaScriptEnabled = true
@@ -409,12 +485,18 @@ internal fun PublishedPage(url: String, page: Color, ink: Color, onClose: () -> 
                     settings.allowContentAccess = false
                     settings.setGeolocationEnabled(false)
                     webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-                            request.isForMainFrame && request.url.scheme != "https"
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                            if (request.isForMainFrame && request.hasGesture()) strayed = true
+                            return request.isForMainFrame && request.url.scheme != "https"
+                        }
                         override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                             host = android.net.Uri.parse(url).host.orEmpty()
                         }
-                        override fun onPageFinished(view: WebView, url: String) { loading = false }
+                        override fun onPageFinished(view: WebView, url: String) {
+                            loading = false
+                            if (!strayed) landed = url
+                            visits++
+                        }
                         // The page ran out of memory. Close it instead of the app.
                         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                             onClose()
@@ -460,4 +542,12 @@ private fun EmbeddedPage(url: String, onGone: () -> Unit) {
             loadUrl(url)
         }
     }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxWidth().height(430.dp).background(Color.White))
+}
+
+private fun samePage(a: String, b: String): Boolean {
+    fun key(url: String) = url.substringBefore('#').substringAfter("://").removePrefix("www.").let { address ->
+        address.substringBefore('?').trimEnd('/') + address.substringAfter('?', "").split('&')
+            .filter { it.isNotEmpty() && !it.startsWith("utm_") && !it.startsWith("fbclid") }.sorted()
+    }
+    return key(a) == key(b)
 }

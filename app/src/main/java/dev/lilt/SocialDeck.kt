@@ -5,8 +5,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -84,7 +82,7 @@ fun SocialDeck(vm: Shelf) {
                     translationY = -size.height * offset() * .16f
                 }, verticalArrangement = Arrangement.spacedBy(if (short) 9.dp else 15.dp)) {
                 Column(Modifier.weight(1f, false).clickable { vm.open(story) }) {
-                    Row(Modifier.clip(CircleShape).background(dusk.copy(.75f)).padding(horizontal = 12.dp, vertical = 7.dp),
+                    Row(Modifier.clip(Pill).background(dusk.copy(.75f)).padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                         Glyph("messages", coral, 17.dp)
                         Text(listOfNotNull(if (post.network == "X") "X post" else "Reddit thread", post.label)
@@ -100,7 +98,7 @@ fun SocialDeck(vm: Shelf) {
                             fontSize = 16.sp, lineHeight = 22.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                Row(Modifier.fillMaxWidth().heightIn(min = 49.dp).clip(RoundedCornerShape(14.dp))
+                Row(Modifier.fillMaxWidth().heightIn(min = 49.dp).clip(round(14.dp))
                     .clickable { if (group.stories.size > 1) selected = group else vm.open(story) },
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
@@ -116,12 +114,12 @@ fun SocialDeck(vm: Shelf) {
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).heightIn(min = 49.dp).clip(CircleShape).background(cream)
+                    Row(Modifier.weight(1f).heightIn(min = 49.dp).clip(Pill).background(cream)
                         .clickable(role = Role.Button) { vm.open(story) }, horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Read story", color = dusk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
-                    Row(Modifier.weight(1f).heightIn(min = 49.dp).clip(CircleShape).background(cream.copy(.14f))
+                    Row(Modifier.weight(1f).heightIn(min = 49.dp).clip(Pill).background(cream.copy(.14f))
                         .clickable(role = Role.Button) { openLink(context, post.url) },
                         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         Text("Open ${post.network}", color = cream, fontSize = 15.sp, fontWeight = FontWeight.Bold)

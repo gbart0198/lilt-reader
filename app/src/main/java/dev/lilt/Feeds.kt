@@ -5,8 +5,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,7 +43,7 @@ fun Feeds(vm: Shelf) {
     BackHandler(searching) { stopSearch() }
     Column(Modifier.fillMaxSize()) {
         if (searching) SearchBox(query, { query = it }, "Search feeds", ::stopSearch)
-        else Heading("Feeds", "${vm.following.size} FOLLOWING") {
+        else Heading("Feeds", "${vm.following.size} following") {
             Round("search", "Search feeds") { searching = true }
             Spacer(Modifier.width(8.dp))
             Round("plus", "Add RSS feed", MaterialTheme.colorScheme.onPrimary, wine) {
@@ -115,7 +113,7 @@ fun Feeds(vm: Shelf) {
             OutlinedTextField(url, {
                 url = it
                 vm.addError = null
-            }, Modifier.fillMaxWidth(), singleLine = true, enabled = !vm.adding, shape = RoundedCornerShape(16.dp),
+            }, Modifier.fillMaxWidth(), singleLine = true, enabled = !vm.adding, shape = round(16.dp),
                 placeholder = { Text("Address or newsletter name", fontFamily = Sans) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
             vm.addError?.let { Text(it, color = MaterialTheme.colorScheme.error, lineHeight = 21.sp) }
@@ -164,10 +162,11 @@ private fun SourceRow(feed: Feed, vm: Shelf, count: Int, modifier: Modifier, ope
         else -> "${feed.topic}   ·   Not in For You"
     }
     Row(modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 21.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(50.dp).clip(RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
-            Image(painterResource(illustration(feed.topic)), null, Modifier.matchParentSize(),
+        Box(Modifier.size(50.dp).clip(round(16.dp)), contentAlignment = Alignment.Center) {
+            if (LocalLook.current == Look.Lilt) Image(painterResource(illustration(feed.topic)), null, Modifier.matchParentSize(),
                 contentScale = ContentScale.Crop)
-            Box(Modifier.matchParentSize().background(dusk.copy(.35f)))
+            else Art(remember(feed.url) { feed.url.hashCode() and 0xFFFFFF }, feed.topic, Modifier.matchParentSize(), quiet = true)
+            Box(Modifier.matchParentSize().background((if (LocalLook.current == Look.Lilt) dusk.copy(.35f) else Color.Black.copy(.5f))))
             Text(feed.name.trim().take(1).uppercase(), Modifier.padding(top = 4.dp), fontSize = 27.sp,
                 fontFamily = Display, color = cream, fontWeight = FontWeight.Medium)
         }

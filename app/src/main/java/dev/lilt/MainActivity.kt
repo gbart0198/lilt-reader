@@ -5,8 +5,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,7 +33,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { LiltTheme { Root(viewModel()) } }
+        setContent {
+            val vm: Shelf = viewModel()
+            LiltTheme(vm.look, vm.daylight) {
+                Root(vm)
+                if (vm.dressing) Wardrobe(vm)
+            }
+        }
     }
 }
 
@@ -43,7 +47,10 @@ class MainActivity : ComponentActivity() {
 private fun Root(vm: Shelf) {
     val win = LocalActivity.current?.window
     val view = LocalView.current
-    val light = !isSystemInDarkTheme()
+    val light = !LocalDark.current
+    // Behind the app while it starts and during transitions.
+    val page = sheet
+    SideEffect { win?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(page.toArgb())) }
     val discover = vm.section == Section.Discover
     DisposableEffect(light, discover, vm.setup) {
         win?.let {
@@ -70,6 +77,7 @@ private fun Root(vm: Shelf) {
             val s = story ?: last ?: return@AnimatedVisibility
             val feed = vm.sources.getValue(s.feedUrl)
             Reader(s, feed, vm.reading, vm.fetchingText == s.id, !vm.expanded && !s.preview && canRequestArticle(s.link),
+                needsPage = vm.needsPage, onText = { vm.use(s, it) },
                 threadId = vm.threadId, loadDiscussion = vm::discussion,
                 onExpand = { vm.expand(s) }, onClose = vm::close, onSave = { vm.save(s) },
                 onLike = { vm.like(s) }, onUnread = { vm.mark(listOf(s), false); vm.close() },
@@ -161,7 +169,8 @@ private fun Home(vm: Shelf) {
                     else if (dark) cream.copy(.7f) else muted)
                 val selected by animateFloatAsState(if (active) 1f else 0f,
                     spring(dampingRatio = .63f, stiffness = 370f))
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(22.dp))
+                val bend = with(androidx.compose.ui.platform.LocalDensity.current) { LocalLook.current.bend(30.dp).toPx() }
+                Column(Modifier.weight(1f).clip(round(22.dp))
                     .clickable(role = Role.Tab) { vm.section = tab }
                     .semantics { this.selected = active }.padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
@@ -169,7 +178,7 @@ private fun Home(vm: Shelf) {
                         val span = size.width * selected.coerceIn(0f, 1f)
                         drawRoundRect(accent.copy(.13f), topLeft = androidx.compose.ui.geometry.Offset(
                             (size.width - span) / 2, 0f), size = size.copy(width = span),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(bend))
                     }, contentAlignment = Alignment.Center) {
                         Box(Modifier.graphicsLayer { scaleX = .93f + selected * .13f; scaleY = scaleX }) {
                             Glyph(tab.glyph, accent, 21.dp)

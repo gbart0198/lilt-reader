@@ -16,6 +16,10 @@ A native RSS and Atom reader for Android 8.0 and up. Kotlin, Jetpack Compose and
 - **Discover → Social** finds X and Reddit links in the feeds you follow, including links in the article snippets supplied over RSS. It groups mentions by post ID and puts the posts covered by the most feeds first. Read the feed’s coverage, see all the related stories or open the original post externally. This is **not** a global trends list: it works offline from the current feed archive, doesn’t contact either platform to find posts, and won’t resolve opaque short links. Direct X and Reddit sites and feeds are external only.
 - **Hacker News** stories with a thread link have a *Read HN discussion* button. One request to [HN Search](https://hn.algolia.com/api) on tap retrieves a snapshot of the conversation (up to 120 replies displayed). Threads stay in memory for the session. Tap a comment or its heading to fold it and its replies. The visible lines fold in place over 450 ms: if you’re halfway down a comment, its heading slides in without scrolling back to the first line. Long-press the text to select it. The count includes the folded comment itself. Tap again to unfold; nested folds are preserved while you read that story. The ↗ button opens the individual comment on HN.
 
+## Themes
+
+The palette in the Inbox opens six themes, each in light and dark, following the phone or fixed. Besides Lilt's own, five draw on the design principles of others: **Primary** (Google), **Clay** (Claude), **Plain** (OpenAI), **Signal** (Anomaly) and **Orbit** (Linear). A theme sets colors, letters, corners and the [drawn art](app/src/main/java/dev/lilt/Theme.kt) that stands in for missing photographs. Lilt isn't affiliated with any of them, and uses no logos or proprietary typefaces.
+
 ## How recommendations work
 
 [Discovery.kt](app/src/main/java/dev/lilt/Discovery.kt) ranks recent entries from a built-in [catalog](app/src/main/java/dev/lilt/Catalog.kt) of about 560 sources and any you add. This is not a web search or a model trained on other readers.
@@ -32,7 +36,7 @@ Subscriptions, preferences and reading activity live on the device. There is no 
 
 A site without a feed is read from its own list of articles, at most every couple of hours, and only if its robots.txt allows it. The article itself is requested when you open it. Lilt runs a page's scripts only when you tap an interactive chart or choose *View as published*.
 
-Lilt accepts public HTTPS feeds on the standard port. A publisher may provide only a summary. Full-text requests happen only when you ask, or open a story from a site without a feed. They use the publisher’s visible HTML, and do not run JavaScript, log in or bypass subscriptions. Lilt checks redirects, spaces requests per site, honors Retry-After and pauses after refusals or bot challenges. Blocked pages, scripts, and some publishers (including ScienceAlert) may need *Open original*. No client can guarantee every site will accept a request. Images may be unavailable offline. The rotating cache keeps recent feed entries plus stories you interacted with; uninstalling or clearing app data removes local history.
+Lilt accepts public HTTPS feeds on the standard port. A publisher may provide only a summary. Full-text requests happen only when you open a story or ask for its text. A story whose feed has only a teaser fetches its page when you open it, one request like a browser’s. If a publisher asks not to have copies kept, the text is shown but not stored. If a site refuses apps, *Open the full story* shows its page inside Lilt, and *Read it in Lilt* turns the page you’re looking at into plain reading. That leaves out anything the page hides from you, and stops at a paywall. They use the publisher’s visible HTML, and do not run JavaScript, log in or bypass subscriptions. Lilt checks redirects, spaces requests per site, honors Retry-After and pauses after refusals or bot challenges. Blocked pages, scripts, and some publishers (including ScienceAlert) may need *Open original*. No client can guarantee every site will accept a request. Images may be unavailable offline. The rotating cache keeps recent feed entries plus stories you interacted with; uninstalling or clearing app data removes local history.
 
 ## Build
 
@@ -49,4 +53,4 @@ Tests cover feed parsing and discovery, index pages and robots.txt, choosing whi
 
 ## Credits
 
-Original Lilt illustrations and launcher mark. The app uses Newsreader, DM Sans, Lucide, jsoup, Coil, OkHttp and AndroidX, among other dependencies. See the [third-party notices](app/src/main/assets/licenses/Notices.txt) and [license texts](app/src/main/assets/licenses/). Articles and photographs belong to their respective publishers.
+Original Lilt illustrations and launcher mark. The app uses Newsreader, DM Sans, Google Sans Flex, Inter, Geist, JetBrains Mono, Hanken Grotesk, Source Serif 4 (reduced and renamed), Lucide, jsoup, Coil, OkHttp and AndroidX, among other dependencies. See the [third-party notices](app/src/main/assets/licenses/Notices.txt) and [license texts](app/src/main/assets/licenses/). Articles and photographs belong to their respective publishers.

@@ -15,5 +15,8 @@ ISC and MIT (see Lucide.txt)
   Lucide vector icons — Lucide contributors and Feather authors. Converted from SVG to Android
   vector drawables, with adjusted strokes and a solid variant for the heart.
 
-SIL Open Font License 1.1 (see Newsreader.txt and DMSans.txt)
-  Newsreader and DM Sans
+SIL Open Font License 1.1 (see Newsreader.txt, DMSans.txt, GoogleSansFlex.txt, Inter.txt, Geist.txt,
+  JetBrainsMono.txt, HankenGrotesk.txt and SourceSerif4.txt)
+  Newsreader, DM Sans, Google Sans Flex, Inter, Geist, JetBrains Mono, Hanken Grotesk and Lilt Serif.
+  Lilt Serif is a reduced copy of Source Serif 4 under another name. The others added for themes are
+  reduced to the alphabets and weights Lilt uses

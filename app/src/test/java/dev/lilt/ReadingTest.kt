@@ -72,9 +72,56 @@ class ReadingTest {
         assertFalse(challengePage("<article>Regular news</article>"))
     }
 
-    @Test fun doesNotArchiveOptedOutPages() {
-        val snippet = "A public text block. ".repeat(35)
-        assertNull(extractArticle("""<meta name="robots" content="noarchive"><article><p>$snippet</p></article>""",
-            "https://example.org/a"))
+    private val prose = (1..14).joinToString("") { "<p>${"Paragraph $it says something worth reading about tides. ".repeat(6)}</p>" }
+    private fun read(html: String) = extractArticle(html, "https://example.org/a")
+
+    @Test fun showsButNeverKeepsPagesThatOptOutOfCopies() {
+        val page = """<html><head><meta name="robots" content="index, noarchive"></head><body><article>$prose</article></body></html>"""
+        assertFalse(mayKeep(page))
+        assertTrue(mayKeep(page.replace("noarchive", "follow")))
+        assertTrue("Paragraph 8" in read(page)!!)
+    }
+
+    @Test fun aPaywallNameIsNoGateWhenThePublisherSaysTheStoryIsFree() {
+        val marked = "<main><div class='body__inner-container'>${prose.replace("<p>", "<p class='paywall'>")}</div>" +
+            "<aside></aside><div class='PaywallModal__paywall-modal'>Subscribe to continue reading</div></main>"
+        fun page(free: String) = """<script type="application/ld+json">{"isAccessibleForFree":$free}</script>$marked"""
+        val text = read(page("true"))!!
+        assertTrue("Paragraph 8" in text)
+        assertFalse("Subscribe" in text)
+        assertNull(read(page("false")))
+        assertNull(read(marked))
+    }
+
+    @Test fun aLayoutNameDoesNotHideTheStory() {
+        val text = read("""<div class="content--with-sidebar">$prose<div class="sidebar"><p>Our newsletter is lovely and you should have it.</p></div></div>""")!!
+        assertTrue("Paragraph 1 " in text)
+        assertFalse("lovely" in text)
+    }
+
+    @Test fun aListOfStoriesIsNotAStory() {
+        val cards = (1..9).joinToString("") { "<article><h3><a href='/$it'>Story number $it</a></h3><p>A teaser that goes on for quite a while about story $it here.</p></article>" }
+        assertNull(read("<main>$cards</main>"))
+    }
+
+    @Test fun subscriberStoriesAreLeftToTheirPage() {
+        val page = """<title>Tides explained</title><script type="application/ld+json">{"isAccessibleForFree": false}</script><article>$prose</article>"""
+        assertNull(read(page))
+        assertNotNull(extractArticle(page, "https://example.org/a", seen = true))
+        assertNull(read("<article>$prose</article><div class='paywall-overlay'>Join us</div>"))
+        val menu = "<ul><li class='paywall-login'>Log in</li></ul>"
+        assertNotNull(read("$menu<article>$prose</article>"))
+        assertFalse(articleSeen(page, "https://example.org/a", "Tides, explained")!!.keep)
+        assertNull(articleSeen(page, "https://example.org/a", "Completely different headline"))
+    }
+
+    @Test fun commentsNeverJoinTheStory() {
+        val talk = (1..20).joinToString("") { "<p>${"I disagree with everything written here today. ".repeat(6)}</p>" }
+        assertFalse("disagree" in read("<div class='entry-content'>$prose</div><div class='comments'>$talk</div>")!!)
+    }
+
+    @Test fun theTitleIsNotRepeated() {
+        val story = Story("1", "f", "Tides, explained", "https://example.org/a", html = "<h2>Tides explained</h2><p>Text.</p><h2>More</h2><p>End.</p>")
+        assertEquals(listOf("Text.", "More", "End."), blocks(story).map { part -> part.runs.joinToString("") { it.text } })
     }
 }

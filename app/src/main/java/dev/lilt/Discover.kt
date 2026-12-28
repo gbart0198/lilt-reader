@@ -5,8 +5,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -102,8 +100,8 @@ fun Discover(vm: Shelf) {
                         scaleY = scaleX
                     })
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                        0f to Color(0xD5170D20), .16f to Color(0x38160C20),
-                        .38f to Color(0x66160D20), .67f to Color(0xD4160D20), .9f to Color(0xEF160E1D), 1f to dusk
+                        0f to dusk.copy(.83f), .16f to dusk.copy(.24f),
+                        .38f to dusk.copy(.42f), .67f to dusk.copy(.84f), .9f to dusk.copy(.95f), 1f to dusk
                     )).clickable(onClickLabel = "Read story") { vm.open(s) })
                     Column(Modifier.align(Alignment.BottomCenter).widthIn(max = 600.dp)
                         .fillMaxWidth().statusBarsPadding().padding(top = 64.dp, start = 22.dp, end = 22.dp,
@@ -114,7 +112,7 @@ fun Discover(vm: Shelf) {
                             alpha = (1 - v.absoluteValue * 1.35f).coerceIn(0f, 1f)
                         }, verticalArrangement = Arrangement.spacedBy(if (short) 10.dp else 15.dp)) {
                         Column(Modifier.weight(1f, false).clickable { vm.open(s) }) {
-                            if (!compact) Row(Modifier.clip(CircleShape).background(dusk.copy(.68f))
+                            if (!compact) Row(Modifier.clip(Pill).background(dusk.copy(.68f))
                                 .padding(horizontal = 11.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Glyph("sparkles", coral, 16.dp)
@@ -140,7 +138,7 @@ fun Discover(vm: Shelf) {
                                 Text(listOf(f.topic, age(s)).filter { it.isNotBlank() }.joinToString("   ·   "),
                                     Modifier.padding(top = 3.dp), fontSize = 13.sp, color = cream.copy(.76f))
                             }
-                            Row(Modifier.clip(CircleShape).border(1.dp, cream.copy(.42f), CircleShape)
+                            Row(Modifier.clip(Pill).border(1.dp, cream.copy(.42f), Pill)
                                 .clickable { vm.follow(f) }.heightIn(min = 43.dp).padding(horizontal = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Glyph(if (f.followed) "check" else "plus", cream, 17.dp)
@@ -150,7 +148,7 @@ fun Discover(vm: Shelf) {
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Row(Modifier.weight(1f).clip(CircleShape).background(cream)
+                            Row(Modifier.weight(1f).clip(Pill).background(cream)
                                 .clickable { vm.open(s) }.heightIn(min = 50.dp),
                                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                                 Text("Read", color = dusk, fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -201,11 +199,11 @@ fun Discover(vm: Shelf) {
                 for (tab in listOf("For you", "Social")) {
                     val active = social == (tab == "Social")
                     val color by animateColorAsState(if (active) cream else cream.copy(.72f))
-                    Row(Modifier.heightIn(min = 48.dp).clip(CircleShape)
+                    Row(Modifier.heightIn(min = 48.dp).clip(Pill)
                         .semantics { selected = active }
                         .clickable(role = Role.Tab) { if (active) why = true else social = !social }
                         .padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(tab, fontFamily = Display, fontSize = if (active) 28.sp else 22.sp, color = color,
+                        Text(tab, fontFamily = Banner, fontSize = if (active) 28.sp else 22.sp, color = color,
                             fontWeight = FontWeight.Medium, letterSpacing = (-.6).sp)
                         if (active) Glyph("chevron-down", cream, 17.dp)
                     }
@@ -224,7 +222,7 @@ fun Discover(vm: Shelf) {
             enter = fadeIn(tween(220)) + slideInVertically(tween(320)) { -it / 2 },
             exit = fadeOut(tween(200)) + slideOutVertically(tween(240)) { -it / 2 }) {
             val shown = dismissal ?: last ?: return@AnimatedVisibility
-            Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cream)
+            Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().clip(round(20.dp)).background(cream)
                 .semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
@@ -235,7 +233,7 @@ fun Discover(vm: Shelf) {
                         color = dusk.copy(.75f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 TextButton({ undo(shown) }, Modifier.heightIn(min = 48.dp)) {
-                    Text("Undo", color = Color(0xFF832F4F), fontFamily = Sans, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("Undo", color = dusk, fontFamily = Sans, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
             }
         }

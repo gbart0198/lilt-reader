@@ -5,8 +5,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,7 +47,7 @@ fun Heading(title: String, subtitle: String, actions: @Composable RowScope.() ->
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Kicker(subtitle)
-            Text(title, fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 42.sp,
+            Text(title, fontFamily = Banner, fontWeight = FontWeight.Medium, fontSize = LocalLook.current.titleSize.sp,
                 letterSpacing = (-1.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         actions()
@@ -61,7 +59,7 @@ fun SearchBox(query: String, update: (String) -> Unit, placeholder: String, onEx
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     TextField(query, update, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp)
-        .focusRequester(focus), singleLine = true, shape = CircleShape,
+        .focusRequester(focus), singleLine = true, shape = Pill,
         colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent, focusedContainerColor = tint, unfocusedContainerColor = tint),
         placeholder = { Text(placeholder, fontFamily = Sans, color = muted) },
@@ -109,12 +107,13 @@ fun Timeline(vm: Shelf, library: Boolean) {
     }
     Column(Modifier.fillMaxSize()) {
         if (searching) SearchBox(query, { query = it }, "Find a story or source", ::endSearch)
-        else Heading(if (library) "Saved" else "Inbox", if (library) "YOUR LIBRARY"
+        else Heading(if (library) "Saved" else "Inbox", if (library) "Your library"
             else LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMM d"))) {
+            if (!library) Round("palette", "Themes") { vm.dressing = true }
             Round("search", "Search stories") { searching = true }
             if (!library) Box {
                 Round("more-horizontal", "Inbox actions") { menu = true }
-                DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(18.dp), containerColor = sheet) {
+                DropdownMenu(menu, { menu = false }, shape = round(18.dp), containerColor = sheet) {
                     DropdownMenuItem(text = { Text("Refresh feeds", fontFamily = Sans) },
                         leadingIcon = { Glyph("refresh-cw", wine, 19.dp) },
                         onClick = { menu = false; vm.refresh() })
@@ -129,14 +128,14 @@ fun Timeline(vm: Shelf, library: Boolean) {
             labels.forEachIndexed { i, name -> Chip(name, category == i) { category = i } }
             if (!library) Box {
                 var choosing by remember { mutableStateOf(false) }
-                Row(Modifier.widthIn(max = 200.dp).clip(CircleShape)
+                Row(Modifier.widthIn(max = 200.dp).clip(Pill)
                     .clickable { choosing = true }.heightIn(min = 42.dp).padding(horizontal = 9.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(source?.name ?: "All feeds", Modifier.weight(1f, false), color = wine,
                         fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Glyph("chevron-down", wine, 17.dp)
                 }
-                DropdownMenu(choosing, { choosing = false }, shape = RoundedCornerShape(18.dp), containerColor = sheet) {
+                DropdownMenu(choosing, { choosing = false }, shape = round(18.dp), containerColor = sheet) {
                     (listOf<Feed?>(null) + vm.following).forEach { feed ->
                         DropdownMenuItem(text = { Text(feed?.name ?: "All feeds", fontFamily = Sans) }, onClick = {
                             vm.filter = feed?.url
@@ -220,7 +219,7 @@ fun Timeline(vm: Shelf, library: Boolean) {
 private fun Meta(s: Story, feed: Feed, dark: Boolean = false) {
     val color = if (dark) cream else wine
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (s.readAt == 0L) Box(Modifier.size(7.dp).background(if (dark) coral else wine, CircleShape)
+        if (s.readAt == 0L) Box(Modifier.size(7.dp).background(if (dark) coral else wine, Pill)
             .semantics { contentDescription = "Unread" })
         else Glyph("check-check", if (dark) cream else muted, 15.dp)
         Text(feed.name, Modifier.weight(1f, false), color = color, fontSize = 13.sp,
@@ -234,14 +233,14 @@ private fun Meta(s: Story, feed: Feed, dark: Boolean = false) {
 
 @Composable
 private fun Lead(s: Story, feed: Feed, open: () -> Unit, more: () -> Unit, save: () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 6.dp).clip(RoundedCornerShape(24.dp))
+    Box(Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 6.dp).clip(round(24.dp))
         .combinedClickable(onClick = open, onLongClick = more, onLongClickLabel = "Story actions")) {
         Photo(s, feed.topic, Modifier.matchParentSize())
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Black.copy(.12f),
-            .22f to Color(0x11180F20), .52f to Color(0xA1180F20), .76f to Color(0xCC180F20), 1f to Color(0xF719101D))))
+            .22f to dusk.copy(.07f), .52f to dusk.copy(.66f), .76f to dusk.copy(.84f), 1f to dusk.copy(.98f))))
         Column(Modifier.heightIn(min = 298.dp).fillMaxWidth().padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Kicker(feed.topic, Modifier.background(dusk.copy(.68f), CircleShape)
+                Kicker(feed.topic, Modifier.background(dusk.copy(.68f), Pill)
                     .padding(horizontal = 12.dp, vertical = 7.dp), cream)
                 Spacer(Modifier.weight(1f))
                 Round(if (s.saved) "bookmark-check" else "bookmark",
@@ -270,11 +269,11 @@ private fun StoryRow(s: Story, feed: Feed, open: () -> Unit, more: () -> Unit, s
                     letterSpacing = (-.2).sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
             Box {
-                Photo(s, feed.topic, Modifier.size(98.dp).clip(RoundedCornerShape(16.dp)))
-                Box(Modifier.align(Alignment.BottomEnd).size(46.dp).clip(CircleShape)
+                Photo(s, feed.topic, Modifier.size(98.dp).clip(round(16.dp)))
+                Box(Modifier.align(Alignment.BottomEnd).size(46.dp).clip(Pill)
                     .semantics { contentDescription = if (s.saved) "Unsave" else "Save" }
                     .clickable(role = Role.Button, onClick = save), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(31.dp).background(if (s.saved) coral else dusk.copy(.7f), CircleShape),
+                    Box(Modifier.size(31.dp).background(if (s.saved) coral else dusk.copy(.7f), Pill),
                         contentAlignment = Alignment.Center) {
                         Glyph(if (s.saved) "bookmark-check" else "bookmark", if (s.saved) dusk else cream, 17.dp)
                     }

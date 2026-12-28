@@ -15,8 +15,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -246,13 +244,13 @@ private fun ReplyHeading(reply: Reply, closed: Boolean, motion: Fold?, text: Col
         if (reply.time > 0) DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(reply.time)) else ""
     }
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+        Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(round(12.dp))
             .clickable(enabled = toggle != null, role = Role.Button, onClickLabel = label) { toggle?.invoke() }
             .semantics {
                 stateDescription = "Level ${reply.depth + 1}, " + if (closed) "collapsed" else "expanded"
             },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(21.dp).background(accent.copy(if (closed) .15f else .075f), CircleShape),
+            Box(Modifier.size(21.dp).background(accent.copy(if (closed) .15f else .075f), Pill),
                 contentAlignment = Alignment.Center) {
                 Box(Modifier.size(11.dp, 1.6.dp).background(accent))
                 Box(Modifier.size(11.dp, 1.6.dp).graphicsLayer {
@@ -286,7 +284,7 @@ private fun ReplyHeading(reply: Reply, closed: Boolean, motion: Fold?, text: Col
 private fun ReplyBody(reply: Reply, reading: Reading, text: Color, toggle: (() -> Unit)? = null) {
     val body = @Composable {
         Text(reply.text, Modifier.fillMaxWidth().padding(bottom = 16.dp), color = text,
-            fontFamily = if (reading.serif) Display else Sans, fontSize = (reading.size - 1).sp,
+            fontFamily = face(reading.face), fontSize = (reading.size - 1).sp,
             lineHeight = (reading.size * if (reading.spacious) 1.61f else 1.36f).sp)
     }
     if (toggle == null) {

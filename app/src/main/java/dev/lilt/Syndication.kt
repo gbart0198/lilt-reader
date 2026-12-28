@@ -356,8 +356,10 @@ fun findFeed(html: String, url: String): String? {
 }
 
 private val boilerplate = Regex("""(?i)\b(?:comments?|related|social|share|sharing|sidebar|subscribe|promo|ads?|advertisement|newsletter|cookie|recommendations?|outbrain|byline|author-box|navigation|pswp-caption-content|references|bibliography|metrics|tools|breadcrumb|pagination|teaser|sr-only|visually-hidden|hidden|d-none|signup)\b""")
+// Of those, the ones that are never the story, however much text they hold.
+private val others = Regex("""(?i)\b(?:comments?|related|recommendations?|references|bibliography|newsletter|cookie|outbrain)\b""")
 private val concealed = Regex("""(?i)(?:^|;)\s*(?:display\s*:\s*none|(?:content-)?visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*0(?:\.0+)?(?=\s*(?:;|!|$)))""")
-private val restricted = Regex("""(?i)pay-?wall|subscriber-?only|members?-only|restricted-content|access-denied|login-required|cf-challenge|challenge-form|captcha-page""")
+private val restricted = Regex("""(?i)pay-?wall|subscriber-?only|members?-only|content-gated|gated-content|reg-?wall|tp-modal|restricted-content|access-denied|login-required|cf-challenge|challenge-form|captcha-page""")
 private val wallText = Regex(
     """(?i)\b(?:(?:log ?in|sign ?in|subscribe|register|purchase|unlock)(?: now)? (?:to |for )?(?:continue|read|access|full text|the full article)|""" +
         """(?:subscription|login|authentication) required|you.ve reached your (?:free |article )?limit|verify (?:that )?you are (?:a )?human|checking your browser|enable javascript and cookies|access denied|page not found|service unavailable)\b"""
@@ -365,19 +367,35 @@ private val wallText = Regex(
 private const val STORY_BODY = "[itemprop=articleBody], .post-content, .entry-content, .article-body, .article__body, .articleBody, .article-content, .story-body, .c-article-body, #article-body"
 private const val DISCARD = "script,style,template,noscript,svg,math,iframe,object,canvas,nav,aside,footer,button,dialog,select,textarea,details:not([open]),[hidden],[inert],[aria-hidden=true],[role=navigation],[role=banner],[role=complementary],[role=dialog],[role=contentinfo]"
 
+private fun Element.substance() = select("p,pre,blockquote").sumOf { it.text().length }
+private fun Element.carries(total: Int) = substance().let { it >= 800 && it * 5 >= total * 2 }
+
 // Prune before measuring text. Don't unwrap a gate or use a hidden copy as a fallback.
-private fun visibleArticleTree(node: Element, depth: Int = 0): Boolean {
+// [free]: the publisher declares the story free, so a class named after their paywall isn't one here.
+// [loose]: a long story with a small sign-up link somewhere isn't gated by that link.
+private fun visibleArticleTree(node: Element, total: Int, free: Boolean, loose: Boolean, depth: Int = 0): Boolean {
     if (depth > 80) return false
     val label = (node.className() + " " + node.id()).replace('_', '-')
-    if (restricted.containsMatchIn(label) || node.hasAttr("data-paywall")) return false
+    if (restricted.containsMatchIn(label) || node.hasAttr("data-paywall")) {
+        val small = !node.carries(total)
+        // "Subscriber login" in a menu is a link. Anything in the story's own way is a gate.
+        val link = node.tagName() in setOf("li", "a") || node.parents().any { it.tagName() in setOf("li", "ul") }
+        if (!free && !(loose && small && link)) return false
+        // Their paragraphs carry the plain word. Anything longer is the sign-up box itself.
+        if (small && !(free && node.classNames().contains("paywall"))) {
+            node.remove()
+            return true
+        }
+    }
     val structural = node.tagName() in setOf("body", "main", "article") || node.attr("role") in setOf("main", "article")
     val hidden = node.classNames().any { it in setOf("hidden", "visually-hidden", "sr-only", "d-none") }
+    // A wrapper called "with-sidebar" holds the story as well. Most of a page's text is never its furniture.
     if (hidden || concealed.containsMatchIn(node.attr("style")) ||
-        (!structural && boilerplate.containsMatchIn(label))) {
+        (!structural && boilerplate.containsMatchIn(label) && (others.containsMatchIn(label) || !node.carries(total)))) {
         node.remove()
         return true
     }
-    for (child in node.children()) if (!visibleArticleTree(child, depth + 1)) return false
+    for (child in node.children()) if (!visibleArticleTree(child, total, free, loose, depth + 1)) return false
     return true
 }
 
@@ -389,23 +407,80 @@ private fun Element.outerMatches(selector: String): List<Element> {
 fun leadImage(html: String, url: String): String? = Jsoup.parse(html.take(200_000), url)
     .selectFirst("meta[property=og:image],meta[name=twitter:image]")?.attr("content")?.let { secure(it, url) }
 
-fun extractArticle(html: String, url: String): String? {
+private val access = Regex(""""isAccessibleForFree\\?"\s*:\s*\\?"?(true|false)""", RegexOption.IGNORE_CASE)
+
+/** Some publishers let a page be read but not kept. */
+fun mayKeep(html: String) = Jsoup.parse(html.take(400_000)).select("meta[name=robots],meta[name=googlebot]")
+    .none { it.attr("content").contains("noarchive", true) }
+
+private val telling = Regex("""[\p{L}\p{N}]{4,}""")
+/** Whether a page is about the story it was opened for, and not a consent form, an error or the next article. */
+internal fun sameStory(html: String, title: String): Boolean {
+    val wanted = telling.findAll(title.lowercase()).map { it.value }.toSet()
+    val doc = Jsoup.parse(html)
+    val found = telling.findAll((listOf(doc.title()) + doc.select("h1").map { it.text() } +
+        doc.select("meta[property=og:title]").map { it.attr("content") }).joinToString(" ").lowercase()).map { it.value }.toSet()
+    return wanted.isNotEmpty() && wanted.count { it in found } * 5 >= wanted.size * 2
+}
+
+/** [seen]: the page as it stood in front of the reader, already without anything hidden from them. */
+fun extractArticle(html: String, url: String, seen: Boolean = false): String? {
     if (html.length > 3_000_000) return null
     val doc = Jsoup.parse(html, url)
-    if (doc.select("meta[name=robots]").any { it.attr("content").contains("noarchive", true) }) return null
     val page = doc.body()
     if (page.getAllElements().size > 30_000) return null
-    if (page.selectFirst("[data-paywall],.paywall,#paywall,body[hidden],body[aria-hidden=true]") != null) return null
+    val declared = access.findAll(html).map { it.groupValues[1].lowercase() }.toSet()
+    if (!seen && doc.select("[itemprop=isAccessibleForFree]").any { (it.attr("content") + it.attr("href") + it.text()).contains("false", true) }) return null
+    val free = seen || declared == setOf("true")
+    // The publisher says this one is for subscribers. The page itself decides what to show them.
+    if (!seen && "false" in declared) return null
+    if (!free && page.selectFirst("[data-paywall],.paywall,#paywall") != null ||
+        page.selectFirst("body[hidden],body[aria-hidden=true]") != null) return null
     dropForgeries(page)
     keepFigures(page, url)
     page.select(DISCARD).remove()
+    val total = page.substance()
     // Many open pages carry a sign-in box somewhere. It only means a gate when there is little else to read.
-    val open = page.select("p").sumOf { it.text().length } > 3000
-    if ((!open && page.selectFirst("input[type=password]") != null) || !visibleArticleTree(page) || page.parent() == null) return null
+    val open = total > 3000 || free
+    if ((total < 1200 && !free && page.selectFirst("input[type=password]") != null) ||
+        !visibleArticleTree(page, total, free, total > 3000) || page.parent() == null) return null
     val wall = wallText.findAll(page.text()).map { it.value.lowercase() }
-    if (wall.any { phrase -> !open || " to " in phrase || " for " in phrase || "limit" in phrase }) return null
+    if ((!free || seen) && wall.any { phrase -> (!open && !seen) || " to " in phrase || " for " in phrase || "limit" in phrase }) return null
     page.select("header,form,.login,.post-navigation").remove()
+    // The reader shows the title itself.
+    page.select("h1").filter { it.text().length > 3 && doc.title().contains(it.text(), true) }.forEach { it.remove() }
 
+    // Publishers' own markup first. If that finds nothing, or a fraction of the page, look for where the text is.
+    val dense = page.clone().let(::densest)
+    val marked = markedArticle(page)
+    val length = marked?.sumOf { it.text().length } ?: 0
+    val selected = if (dense != null && dense.text().length > maxOf(1200, length * 8 / 5)) listOf(dense)
+        else if (length >= 80) marked!! else listOf(dense ?: return null)
+    val source = selected.joinToString("\n") { it.outerHtml() }
+    if (source.length > 1_500_000) return null
+    val result = clean(source, url, prepared = true)
+    return result.html.takeIf { result.text.length >= 80 }
+}
+
+/** The element whose own paragraphs carry the most prose. Null for lists of other stories. */
+private fun densest(page: Element): Element? {
+    val scores = mutableMapOf<Element, Double>()
+    for (block in page.select("p,pre,blockquote")) {
+        if (block.parents().any { it.tagName() == "blockquote" || it.tagName() == "li" }) continue
+        val length = block.text().length
+        if (length < 40 || block.select("a").sumOf { it.text().length } * 2 > length) continue
+        block.parents().take(4).forEachIndexed { i, parent -> scores[parent] = (scores[parent] ?: 0.0) + length * listOf(1.0, .8, .6, .4)[i] }
+    }
+    return scores.entries.sortedByDescending { it.value }.take(6).map { it.key }.firstOrNull { best ->
+        val prose = best.select("p,pre,blockquote").filter { it.text().length >= 40 }
+        val text = best.text().length
+        best.tagName() !in setOf("html", "#root") && prose.size >= 3 && prose.sumOf { it.text().length } >= 600 &&
+            best.select("h2 a,h3 a,h4 a").size * 2 <= prose.size && best.select("article").size <= 2 &&
+            best.select("a").sumOf { it.text().length } * 5 <= text * 2
+    }
+}
+
+private fun markedArticle(page: Element): List<Element>? {
     // Never pool paragraphs from different cards in a listing.
     var articles = page.outerMatches("article,[role=article]")
     if (articles.size > 1) {
@@ -452,8 +527,5 @@ fun extractArticle(html: String, url: String): String? {
     if (letters < (if (identified) 64 else 100) || (!identified && scope === page && blocks < 2)) return null
     val selected = if (identified || scope.tagName() == "p") roots else listOf(scores.maxByOrNull { it.value }?.key ?: scope)
     if (selected.any { it.tagName() == "html" || it.tagName() == "#root" }) return null
-    val source = selected.joinToString("\n") { it.outerHtml() }
-    if (source.length > 1_500_000) return null
-    val result = clean(source, url, prepared = true)
-    return result.html.takeIf { result.text.length >= 80 }
+    return selected
 }

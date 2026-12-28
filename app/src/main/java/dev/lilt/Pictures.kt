@@ -5,8 +5,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,7 +56,10 @@ fun ReaderPhoto(s: Story, topic: String, modifier: Modifier, inline: Boolean = f
     var show by remember { mutableStateOf(false) }
     val frame = modifier.clickable(onClickLabel = "View full image") { show = true }
     if (inline) {
-        AsyncImage(url, s.title.ifBlank { null }, frame, contentScale = ContentScale.Fit)
+        // Pictures fill the column. Icons and logos stay the size they were made.
+        var small by remember(url) { mutableStateOf(false) }
+        AsyncImage(url, s.title.ifBlank { null }, frame, contentScale = if (small) ContentScale.Inside else ContentScale.Fit,
+            onSuccess = { small = it.result.image.width in 1..220 && !isDrawing(url) })
     } else Photo(s, topic, frame)
     if (show) Dialog({ show = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         var zoom by remember { mutableFloatStateOf(1f) }
