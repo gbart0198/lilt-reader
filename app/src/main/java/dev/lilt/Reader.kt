@@ -198,6 +198,14 @@ fun Reader(
                         RichText(story, feed.topic, reading, palette.ink, palette.accent) { published = it }
                     }
                 }
+                if (story.preview) Column(Modifier.fillMaxWidth().padding(top = 26.dp)
+                    .background(palette.accent.copy(alpha = .075f), RoundedCornerShape(16.dp)).padding(18.dp)) {
+                    Text("The rest is for paying subscribers", color = palette.ink, style = label(16))
+                    Text("This is the free preview. If you subscribe, sign in on the page to read on.",
+                        Modifier.padding(top = 4.dp, bottom = 12.dp), color = palette.muted,
+                        style = label(14).copy(fontWeight = FontWeight.Normal))
+                    Pill("View as published", palette, { published = story.link }, icon = "globe")
+                }
                 AnimatedVisibility(canExpand || loading) {
                     Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.Center) {
                         Pill(if (loading) "Fetching full text…" else "Fetch full text", palette, onExpand,

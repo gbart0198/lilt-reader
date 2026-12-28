@@ -39,7 +39,8 @@ fun Feeds(vm: Shelf) {
     val counts = remember(vm.inbox) { vm.inbox.filter { it.readAt == 0L }.groupingBy { it.feedUrl }.eachCount() }
     val candidates = vm.feeds.filter { it.name.contains(query, true) || it.topic.contains(query, true) }
     val current = candidates.filter { it.followed }
-    val other = candidates.filter { !it.followed && (topic == "" || it.topic == topic) }
+    val other = candidates.filter { !it.followed && (topic == "" || it.topic == topic || topic == SUBSTACK && isSubstack(it.url)) }
+        .let { all -> if (topic == SUBSTACK) all.sortedBy { it.topic != "Engineering" } else all }
     fun stopSearch() { query = ""; searching = false }
     BackHandler(searching) { stopSearch() }
     Column(Modifier.fillMaxSize()) {
@@ -72,7 +73,7 @@ fun Feeds(vm: Shelf) {
                     Modifier.padding(start = 22.dp, end = 22.dp, top = 6.dp), color = muted, fontSize = 14.sp, lineHeight = 20.sp)
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (listOf("") + topics).forEach { name ->
+                    (listOf("", SUBSTACK) + topics).forEach { name ->
                         Chip(name.ifEmpty { "All" }, topic == name) { topic = name }
                     }
                 }
@@ -109,13 +110,13 @@ fun Feeds(vm: Shelf) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(15.dp)) {
             Text("Add a feed", fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 32.sp)
-            Text("Paste a link to a blog, a news site or an RSS feed. If a site has no feed, link to the page that lists its articles.",
+            Text("Paste a link to a blog, a news site or an RSS feed. If a site has no feed, link to the page that lists its articles. For a Substack, its name will do.",
                 color = muted, lineHeight = 21.sp)
             OutlinedTextField(url, {
                 url = it
                 vm.addError = null
             }, Modifier.fillMaxWidth(), singleLine = true, enabled = !vm.adding, shape = RoundedCornerShape(16.dp),
-                placeholder = { Text("https://example.com/blog", fontFamily = Sans) },
+                placeholder = { Text("Address or newsletter name", fontFamily = Sans) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
             vm.addError?.let { Text(it, color = MaterialTheme.colorScheme.error, lineHeight = 21.sp) }
             Primary(if (vm.adding) "Finding feed…" else "Add to inbox", "rss", !vm.adding && url.isNotBlank()) {

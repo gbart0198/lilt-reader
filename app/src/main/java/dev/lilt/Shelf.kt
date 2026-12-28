@@ -19,6 +19,9 @@ enum class Section(val glyph: String) {
 
 private fun Story.untouched() = !saved && !liked && !dismissed && openedAt == 0L && readAt == 0L
 
+/** Shown with the topics in Feeds, though its newsletters cover all of them. */
+const val SUBSTACK = "Substack"
+
 class Dismissal(val before: Story, val subjects: List<String>)
 
 class Shelf(app: Application) : AndroidViewModel(app) {
@@ -90,6 +93,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         private set
     private var lastCuration = 0L
     private var lastAttempt = 0L
+    private var substackPause = prefs.getLong("substackPause", 0L)
     private var rankJob: Job? = null
     // Being ranked, so soon on the deck. Must not be pruned meanwhile.
     @Volatile private var drawn: List<String> = emptyList()
@@ -97,6 +101,11 @@ class Shelf(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             feeds = withContext(disk) { archive.feeds() }
+            foundLetters += prefs.getStringSet("letters", null).orEmpty()
+            if (!prefs.getBoolean("previews", false)) {
+                withContext(disk) { archive.recheck(feeds.map { it.url }.filter(::isSubstack)) }
+                prefs.edit { putBoolean("previews", true) }
+            }
             scouts = withContext(disk) { archive.scouts() }
             reload()
             ready = true
@@ -155,17 +164,26 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         following.forEach { feed -> viewModelScope.launch { sync(feed) } }
     }
 
+    private fun pauseSubstack() {
+        substackPause = System.currentTimeMillis() + 3_600_000
+        prefs.edit { putLong("substackPause", substackPause) }
+    }
+
     /** False when there was no answer at all, which may only mean that we are offline. */
     private suspend fun sync(feed: Feed, showNow: Boolean = true): Boolean {
-        if (feed.url in fetching) return true
+        fun paused() = isSubstack(feed.url) && System.currentTimeMillis() < substackPause
+        if (feed.url in fetching || paused()) return true
         fetching += feed.url
         try {
             val known = scouts[feed.url] ?: Scout(feed.url)
-            val (parsed, page) = requests.withPermit { withContext(Dispatchers.IO) { revisit(known) } }
+            val (parsed, page) = requests.withPermit {
+                if (paused()) return true
+                withContext(Dispatchers.IO) { revisit(known) }
+            }
             val followed = sources[feed.url]?.followed == true
             withContext(disk) {
                 if (followed) archive.cache(feed.url, parsed.stories)
-                else archive.cache(feed.url, parsed.stories.sortedByDescending { it.published }.take(12), 12,
+                else archive.cache(feed.url, parsed.stories.filterNot { it.preview }.sortedByDescending { it.published }.take(12), 12,
                     picks.map { it.story.id } + drawn)
             }
             note(feed.url) { it.checked(System.currentTimeMillis(), parsed.stories, page.etag, page.modified) }
@@ -178,7 +196,9 @@ class Shelf(app: Application) : AndroidViewModel(app) {
             if (e is CancellationException) throw e
             failed += feed.url
             if (e is IOException && e !is Refused && e !is OffLimits) return false
-            note(feed.url) { it.failed(System.currentTimeMillis()) }
+            // One newsletter told to wait means all of them.
+            if (e is Refused && e.code == 429 && isSubstack(feed.url)) pauseSubstack()
+            else note(feed.url) { it.failed(System.currentTimeMillis()) }
         } finally {
             fetching -= feed.url
         }
@@ -196,13 +216,13 @@ class Shelf(app: Application) : AndroidViewModel(app) {
 
     fun inForYou(feed: Feed): Boolean {
         val role = scouts[feed.url]?.role ?: 0
-        return role > 0 || role == 0 && feed.url in catalogUrls && feed.topic !in mutedTopics
+        return role > 0 || role == 0 && feed.url in catalogUrls && mutedTopics.none { feed.under(it) }
     }
 
     /** Lets For You draw on a feed, or keeps it out. Following is separate. */
     fun offer(feed: Feed, on: Boolean) {
         lastCuration = 0
-        val plain = feed.url in catalogUrls && feed.topic !in mutedTopics
+        val plain = feed.url in catalogUrls && mutedTopics.none { feed.under(it) }
         viewModelScope.launch { note(feed.url) { it.copy(role = if (!on) -1 else if (plain) 0 else 1) } }
     }
 
@@ -211,8 +231,12 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         lastCuration = 0
         mutedTopics = if (on) mutedTopics - topic else mutedTopics + topic
         prefs.edit { putStringSet("muted", mutedTopics) }
-        if (!on) viewModelScope.launch {
-            for (f in feeds) if (f.topic == topic && f.url in catalogUrls && scouts[f.url]?.role == 1) note(f.url) { it.copy(role = 0) }
+        viewModelScope.launch {
+            for (f in feeds) if (f.under(topic)) {
+                val role = scouts[f.url]?.role ?: 0
+                if (f.url in catalogUrls) { if (!on && role == 1) note(f.url) { it.copy(role = 0) } }
+                else if (role != 0) note(f.url) { it.copy(role = if (on) 1 else -1) }
+            }
         }
     }
 
@@ -235,22 +259,40 @@ class Shelf(app: Application) : AndroidViewModel(app) {
     fun add(raw: String, toInbox: Boolean = true, done: () -> Unit) {
         if (adding) return
         addError = null
-        val url = runCatching { normalize(raw) }.getOrElse {
-            addError = "Enter a public HTTPS feed or website address."
+        val named = newsletterNamed(raw, feeds)
+        val url = runCatching { normalize(named ?: raw) }.getOrElse {
+            addError = "Enter a public HTTPS feed or website address, or a newsletter’s name."
             return
         }
         if (socialHost(url.toHttpUrl().host)) {
             addError = "Lilt doesn’t poll social platforms. Find links in Discover → Social."
             return
         }
+        if (url.toHttpUrl().host.removePrefix("www.") == "substack.com" && !isProfile(url)) {
+            addError = "That link doesn’t say which newsletter it’s from. Try the newsletter’s name or its own address."
+            return
+        }
+        if (System.currentTimeMillis() < substackPause && (isSubstack(url) || substackFeed(url) != null || isProfile(url))) {
+            addError = "Substack asked Lilt to slow down. Try again in an hour."
+            return
+        }
         adding = true
         viewModelScope.launch {
             try {
-                val (found, parsed) = withContext(Dispatchers.IO) { findSource(url) }
+                val (address, parsed) = withContext(Dispatchers.IO) { findSource(url) }
+                val guessed = named != null && url !in sources && !isProfile(url)
+                if (guessed && !sameName(raw, parsed.name)) throw WrongName(parsed.name, address)
+                if (parsed.substack && !isSubstack(address)) {
+                    foundLetters += address
+                    prefs.edit { putStringSet("letters", foundLetters.toSet()) }
+                }
+                // The same newsletter may be listed under another of its addresses.
+                val found = if (!parsed.substack || address in sources) address
+                    else feeds.firstOrNull { isSubstack(it.url) && it.name.equals(parsed.name, true) }?.url ?: address
                 val feed = (sources[found] ?: Feed(found, parsed.name.take(80), "Personal"))
                     .let { if (toInbox) it.copy(followed = true) else it }
                 withContext(disk) {
-                    archive.cache(found, parsed.stories)
+                    archive.cache(found, parsed.stories.map { it.copy(feedUrl = found) })
                     archive.follow(feed)
                 }
                 feeds = feeds.filterNot { it.url == found } + feed
@@ -267,9 +309,13 @@ class Shelf(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                if (e is Refused && e.code == 429 && (isSubstack(url) || isProfile(url))) pauseSubstack()
                 addError = when (e) {
+                    is WrongName -> "That name belongs to “${e.found}”. If that’s the one, paste ${e.address.toHttpUrl().host}"
                     is OffLimits -> "This site asks apps not to read that page."
-                    is Refused -> "The site turned Lilt away. It may not allow reading apps."
+                    is Refused -> if (e.code == 429) "The site asked Lilt to slow down. Try again later."
+                        else if (named != null) "No newsletter found by that name. Try pasting its address."
+                        else "The site turned Lilt away. It may not allow reading apps."
                     is IOException -> "Couldn’t reach that source. Check the address or your connection."
                     else -> "Couldn’t find a feed or a list of articles there. Try the page that lists its articles."
                 }
@@ -301,6 +347,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
     }
 
     private fun forYou() = feeds.filter { !it.followed && inForYou(it) }
+    private fun Feed.under(topic: String) = this.topic == topic || topic == SUBSTACK && isSubstack(url)
 
     private fun curate() {
         if (curating || !ready) return
@@ -310,7 +357,8 @@ class Shelf(app: Application) : AndroidViewModel(app) {
             val corpus = stories
             val known = feeds
             val pool = withContext(Dispatchers.Default) {
-                scout(Profile(corpus, known), forYou(), scouts, System.currentTimeMillis())
+                val now = System.currentTimeMillis()
+                scout(Profile(corpus, known), forYou().filter { now > substackPause || !isSubstack(it.url) }, scouts, now)
             }
             val silent = mutableListOf<Feed>()
             coroutineScope {
@@ -350,7 +398,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
                 val ids = corpus.mapTo(HashSet()) { it.id }
                 val fresh = withContext(disk) { archive.candidates(urls, now).also { found -> drawn = found.map { it.id } } }.filter { it.id !in ids }
                 // Untouched cards of the current deck are in the corpus, seen or not.
-                rank(profile, corpus.filterNot { it.seenAt > now - 3 * 86_400_000L && it.untouched() } + fresh,
+                rank(profile, corpus.filterNot { it.untouched() && (it.seenAt > now - 3 * 86_400_000L || it.preview) } + fresh,
                     inputs, now, ignored(notes, profile))
             }
             // New arrivals should not move the card under a reader’s finger, even if they swiped on meanwhile.

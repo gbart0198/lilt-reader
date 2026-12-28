@@ -226,6 +226,7 @@ private fun Meta(s: Story, feed: Feed, dark: Boolean = false) {
         Text(feed.name, Modifier.weight(1f, false), color = color, fontSize = 13.sp,
             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (s.published > 0) Text("·  " + age(s), color = if (dark) cream else muted, fontSize = 13.sp)
+        if (s.preview) Text("·  Preview", color = if (dark) cream else muted, fontSize = 13.sp)
         if (s.liked) Icon(painterResource(R.drawable.heart_solid), "Liked", Modifier.size(14.dp),
             tint = if (dark) coral else wine)
     }

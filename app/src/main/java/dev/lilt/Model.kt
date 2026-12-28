@@ -25,7 +25,7 @@ data class Story(
     val tags: String = ""
 )
 
-data class Parsed(val name: String, val stories: List<Story>)
+data class Parsed(val name: String, val stories: List<Story>, val substack: Boolean = false)
 data class Pick(val story: Story, val reason: String)
 
 enum class Paper { Auto, Day, Sepia, Night }

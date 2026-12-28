@@ -56,11 +56,13 @@ internal fun scout(profile: Profile, pool: List<Feed>, scouts: Map<String, Scout
     val chosen = LinkedHashSet<Feed>()
     val perTopic = mutableMapOf<String, Int>()
     fun take(f: Feed) { if (chosen.add(f)) perTopic[f.topic] = (perTopic[f.topic] ?: 0) + 1 }
+    // Hundreds of newsletters, but one company answering for all of them.
+    fun crowded(f: Feed) = isSubstack(f.url) && chosen.count { isSubstack(it.url) } >= count / 3
 
     val favorites = count * 2 / 3
     for (f in due.filter { worth.getValue(it.url) > .5 }.sortedByDescending { worth.getValue(it.url) + jitter(it) }) {
         if (chosen.size >= favorites) break
-        if ((perTopic[f.topic] ?: 0) < 5) take(f)
+        if ((perTopic[f.topic] ?: 0) < 5 && !crowded(f)) take(f)
     }
     val rest = due.filter { f ->
         f !in chosen && (worth.getValue(f.url) > -1 || now - (scouts[f.url]?.checkedAt ?: 0L) > 30L * 86_400_000)
@@ -68,7 +70,7 @@ internal fun scout(profile: Profile, pool: List<Feed>, scouts: Map<String, Scout
     while (chosen.size < count) {
         val next = rest.minByOrNull { perTopic[it.topic] ?: 0 } ?: break
         rest.remove(next)
-        take(next)
+        if (!crowded(next)) take(next)
     }
     return chosen.toList()
 }

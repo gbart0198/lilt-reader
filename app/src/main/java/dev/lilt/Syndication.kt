@@ -167,6 +167,9 @@ private fun drawing(svg: Element): String? {
     return "data:image/svg+xml;base64," + java.util.Base64.getEncoder().encodeToString(xml.toByteArray())
 }
 
+// Buttons and sign-up boxes that newsletters repeat between paragraphs.
+private const val PROMPTS = ".subscription-widget-wrap,.subscription-widget-wrap-editor,.image-link-expand,.fake-input-wrapper"
+
 private data class Body(val html: String, val text: String, val image: String?)
 
 private fun clean(source: String, base: String, prepared: Boolean = false): Body {
@@ -176,6 +179,10 @@ private fun clean(source: String, base: String, prepared: Boolean = false): Body
         keepFigures(doc.body(), base)
     }
     doc.select(".gutter,.lineno,.linenos,.line-numbers-rows,.line-number,button").remove()
+    doc.select(PROMPTS).remove()
+    // Writers also use these buttons for links of their own. Those stay.
+    for (box in doc.select(".captioned-button-wrap,.button-wrapper"))
+        if (box.select("a").let { links -> links.isNotEmpty() && links.all { isPrompt(it.attr("href")) } }) box.remove()
     doc.select("script,style,noscript,iframe,object,svg,math,template,form,nav,footer,[hidden]").remove()
     // A publisher’s teaser often ends with navigation links duplicated by reader controls.
     val discussion = base.startsWith("https://news.ycombinator.com/") ||
@@ -286,6 +293,7 @@ fun parseFeed(xml: String, url: String, now: Long): Parsed {
     val base = if (parent === root) root.base(url) else parent.base(root.base(url))
     val name = channel.named("title")?.plain().orEmpty().ifBlank { runCatching { URI(url).host }.getOrNull() ?: url }
     val defaultAuthor = channel.authorName()
+    val substack = channel.named("generator")?.text()?.trim() == "Substack"
     val stories = parent.children().asSequence().filter {
         it.tagName().substringAfter(':').equals(if (kind == "feed") "entry" else "item", true)
     }.mapNotNull { item ->
@@ -303,6 +311,11 @@ fun parseFeed(xml: String, url: String, now: Long): Parsed {
         fun fragment(node: Element): Body = clean(node.raw(), node.base(bodyBase))
         val short = item.named("summary", "description", "dc:description", "media:description")?.let(::fragment)
         val full = item.named("content:encoded", "content")?.let(::fragment)
+        // A post for paying subscribers ends early, with a link to itself.
+        val preview = substack && item.named("content:encoded")?.let { source ->
+            Jsoup.parseBodyFragment(source.raw().takeLast(1200)).select("a").lastOrNull()?.let {
+                it.text().trim() == "Read more" && it.attr("href").trim().substringBefore('?') == link.substringBefore('?') }
+        } == true
         val body = full?.takeIf { it.text.isNotBlank() || it.image != null } ?: short
         val summary = short?.text.orEmpty().ifBlank { body?.text.orEmpty() }.take(450)
         val title = item.named("title")?.plain().orEmpty().ifBlank { summary.take(100) }
@@ -322,11 +335,11 @@ fun parseFeed(xml: String, url: String, now: Long): Parsed {
             author = item.authorName().ifBlank { defaultAuthor },
             tags = item.children().filter { it.tagName().substringAfter(':') == "category" }
                 .map { it.attr("label").ifBlank { it.attr("term") }.ifBlank { it.plain() }.replace('\n', ' ').trim().take(60) }
-                .filter { it.isNotEmpty() }.distinct().take(12).joinToString("\n")
+                .filter { it.isNotEmpty() }.distinct().take(12).let { if (preview) it + PREVIEW else it }.joinToString("\n")
         )
     }.distinctBy { it.id }.take(50).toList()
     require(stories.isNotEmpty()) { "No stories in feed" }
-    return Parsed(name, stories)
+    return Parsed(name, stories, substack)
 }
 
 fun findFeed(html: String, url: String): String? {

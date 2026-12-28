@@ -159,9 +159,13 @@ private fun read(text: String, url: String) =
     if (isPage(url)) parsePage(text, url) else parseFeed(text, url, System.currentTimeMillis())
 
 /** Works out how to follow an address: as a feed, through the feed it names or keeps in the usual place, or as a list of headlines. */
-fun findSource(url: String): Pair<String, Parsed> {
+fun findSource(address: String): Pair<String, Parsed> {
+    val url = substackFeed(address) ?: address
     val page = fetch(url)
-    runCatching { return url to read(page.text, url) }
+    if (isProfile(url)) return findSource(profileFeed(page.text) ?: throw IllegalArgumentException("No newsletter"))
+    // A newsletter with its own domain is known by that, not by its Substack name.
+    val settled = if (substackFeed(url) != null && page.url.endsWith("/feed")) normalize(page.url) else url
+    runCatching { return settled to read(page.text, settled) }
     findFeed(page.text, page.url)?.let { named ->
         runCatching { val found = normalize(named); return found to read(fetch(found).text, found) }
     }

@@ -116,6 +116,13 @@ private fun grid(table: Element): Block? {
 
 private fun Element.secure(attr: String) = absUrl(attr).takeIf { it.startsWith("https://", true) }.orEmpty()
 
+// Image services serve one upload under many addresses, but the upload keeps its own long name.
+internal fun samePicture(a: String, b: String?): Boolean {
+    if (b == null) return false
+    fun name(url: String) = url.substringBefore('#').substringBefore('?').replace("%2F", "/", true).substringAfterLast('/')
+    return a.substringBefore('#') == b.substringBefore('#') || name(a).length > 30 && name(a) == name(b)
+}
+
 // Split at block boundaries and media, retaining inherited inline styles across both.
 internal fun blocks(story: Story): List<Block> {
     val result = mutableListOf<Block>()
@@ -156,7 +163,7 @@ internal fun blocks(story: Story): List<Block> {
             }
             "img" -> {
                 val src = node.attr("src").takeIf { it.startsWith(DRAWING) } ?: node.secure("src")
-                if (src.isNotEmpty() && src.substringBefore('#') != story.image?.substringBefore('#')) {
+                if (src.isNotEmpty() && !(samePicture(src, story.image) && result.none { it.image.isNotEmpty() })) {
                     flush(style)
                     result += Block(image = src, alt = node.attr("alt"))
                 }

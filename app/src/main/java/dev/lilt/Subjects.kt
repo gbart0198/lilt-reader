@@ -155,7 +155,7 @@ fun subjects(story: Story): Map<String, Double> {
         for ((subject, hits) in found.values.groupingBy { it }.eachCount())
             scores[subject] = (scores[subject] ?: 0.0) + minOf(hits * weight, most)
     }
-    val filed = story.tags.split('\n').filter { it.isNotBlank() } + story.link.path()
+    val filed = story.tags.split('\n').filter { it.isNotBlank() && it != PREVIEW } + story.link.path()
     add(filed.flatMap { mentions(it, true).entries }.associate { it.key to it.value }, 2.5, 5.0)
     add(mentions(story.title.take(300)), 2.0, 5.0)
     add(mentions(story.summary.take(450)), 1.0, 3.0)

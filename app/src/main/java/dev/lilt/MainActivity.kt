@@ -69,7 +69,7 @@ private fun Root(vm: Shelf) {
             exit = slideOutVertically(tween(285)) { it / 7 } + fadeOut(tween(250)) + scaleOut(targetScale = .96f)) {
             val s = story ?: last ?: return@AnimatedVisibility
             val feed = vm.sources.getValue(s.feedUrl)
-            Reader(s, feed, vm.reading, vm.fetchingText == s.id, !vm.expanded && canRequestArticle(s.link),
+            Reader(s, feed, vm.reading, vm.fetchingText == s.id, !vm.expanded && !s.preview && canRequestArticle(s.link),
                 threadId = vm.threadId, loadDiscussion = vm::discussion,
                 onExpand = { vm.expand(s) }, onClose = vm::close, onSave = { vm.save(s) },
                 onLike = { vm.like(s) }, onUnread = { vm.mark(listOf(s), false); vm.close() },

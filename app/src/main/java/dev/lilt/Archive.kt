@@ -68,6 +68,17 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
             arrayOf<Any>(s.url, s.role, s.checkedAt, s.nextAt, s.fails, s.shown, s.etag, s.modified))
     }
 
+    /** Forgets what was fetched from these feeds before previews were told apart, except what the reader acted on. */
+    fun recheck(feeds: Collection<String>) {
+        writableDatabase.transaction {
+            for (feed in feeds) {
+                execSQL("UPDATE scouts SET etag='', modified='', nextAt=0 WHERE url=?", arrayOf(feed))
+                execSQL("""DELETE FROM stories WHERE feed=? AND saved=0 AND liked=0 AND dismissed=0 AND openedAt=0 AND readAt=0
+                    AND feed NOT IN (SELECT url FROM feeds WHERE followed=1)""", arrayOf(feed))
+            }
+        }
+    }
+
     /** What stays in memory: followed feeds and whatever the reader acted on. For You's other stories stay on disk. */
     fun stories(): List<Story> = read("""WHERE feed IN (SELECT url FROM feeds WHERE followed=1)
         OR saved=1 OR liked=1 OR dismissed=1 OR openedAt>0 OR readAt>0
@@ -76,7 +87,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
     /** The latest untouched stories of a few feeds, for one ranking. */
     fun candidates(feeds: List<String>, now: Long): List<Story> = feeds.flatMap { feed ->
         read("""WHERE feed=? AND saved=0 AND liked=0 AND dismissed=0 AND openedAt=0 AND readAt=0
-            AND seenAt<${now - 3 * 86_400_000L} AND (published=0 OR published>${now - 120 * 86_400_000L})
+            AND (tags IS NULL OR tags NOT LIKE '%$PREVIEW%') AND seenAt<${now - 3 * 86_400_000L} AND (published=0 OR published>${now - 120 * 86_400_000L})
             ORDER BY CASE WHEN published > 0 THEN published ELSE fetched END DESC LIMIT 8""", feed)
     }
 

@@ -43,6 +43,13 @@ BBC Technology | https://feeds.bbci.co.uk/news/technology/rss.xml
 XDA | https://www.xda-developers.com/feed/
 Liliputing | https://liliputing.com/feed/
 Apple Newsroom | https://www.apple.com/newsroom/rss-feed.rss
+Platformer | https://www.platformer.news/feed
+Not Boring | https://www.notboring.co/feed | substack
+Lenny's Newsletter | https://www.lennysnewsletter.com/feed | substack
+Garbage Day | https://www.garbageday.email/feed
+Digital Native | https://www.digitalnative.tech/feed | substack
+The Generalist | https://www.generalist.com/feed | substack
+Blood in the Machine | https://www.bloodinthemachine.com/feed | substack
 # Science
 Quanta Magazine | https://www.quantamagazine.org/feed/
 ScienceAlert | https://www.sciencealert.com/feed
@@ -71,6 +78,11 @@ Science Magazine | https://www.science.org/rss/news_current.xml
 Our World in Data | https://ourworldindata.org/atom.xml
 National Geographic | https://www.nationalgeographic.com/science#page
 BBC Future | https://www.bbc.com/future#page
+Experimental History | https://www.experimental-history.com/feed | substack
+Asimov Press | https://www.asimov.press/feed | substack
+The Intrinsic Perspective | https://www.theintrinsicperspective.com/feed | substack
+Your Local Epidemiologist | https://yourlocalepidemiologist.substack.com/feed | substack
+Owl Posting | https://www.owlposting.com/feed | substack
 # Culture
 Open Culture | https://www.openculture.com/feed
 The Public Domain Review | https://publicdomainreview.org/rss.xml
@@ -92,6 +104,9 @@ Feature Shoot | https://www.featureshoot.com/feed/
 Language Log | https://languagelog.ldc.upenn.edu/nll/?feed=rss2
 Hyperallergic | https://hyperallergic.com/latest/rss/
 The Pudding | https://pudding.cool/feed/index.xml
+The Culturist | https://www.theculturist.io/feed | substack
+Blackbird Spyplane | https://www.blackbirdspyplane.com/feed | substack
+Animation Obsessive | https://animationobsessive.substack.com/feed | substack
 # Design
 Colossal | https://www.thisiscolossal.com/feed/
 Creative Boom | https://www.creativeboom.com/feed/
@@ -110,6 +125,7 @@ UX Collective | https://uxdesign.cc/feed
 Remodelista | https://www.remodelista.com/feed/
 99% Invisible | https://feeds.simplecast.com/BqbsxVfO
 It's Nice That | https://feeds2.feedburner.com/itsnicethat/SlXC
+Design Lobster | https://designlobster.substack.com/feed | substack
 # Nature
 Mongabay | https://news.mongabay.com/feed/
 Grist | https://grist.org/feed/
@@ -124,6 +140,12 @@ High Country News | https://www.hcn.org/feed/
 The Revelator | https://therevelator.org/feed/
 Heatmap | https://heatmap.news/feeds/feed.rss
 Canary Media | https://www.canarymedia.com/rss.rss
+The Weekly Anthropocene | https://sammatey.substack.com/feed | substack
+Volts | https://www.volts.wtf/feed | substack
+The Climate Brink | https://www.theclimatebrink.com/feed | substack
+Sustainability by Numbers | https://www.sustainabilitybynumbers.com/feed | substack
+Heated | https://heated.world/feed | substack
+Chasing Nature | https://chasingnature.substack.com/feed | substack
 # Ideas
 Aeon | https://aeon.co/feed.rss
 The Marginalian | https://www.themarginalian.org/feed/
@@ -133,8 +155,8 @@ Vox | https://www.vox.com/rss/index.xml
 The New Yorker | https://www.newyorker.com/feed/everything
 Noema | https://www.noemamag.com/feed/
 Longreads | https://longreads.com/feed/
-Works in Progress | https://www.worksinprogress.news/feed
-Astral Codex Ten | https://www.astralcodexten.com/feed
+Works in Progress | https://www.worksinprogress.news/feed | substack
+Astral Codex Ten | https://www.astralcodexten.com/feed | substack
 Marginal Revolution | https://marginalrevolution.com/feed
 The Conversation | https://theconversation.com/us/articles.atom
 Kottke | https://feeds.kottke.org/main
@@ -152,6 +174,12 @@ Slate | https://slate.com/feeds/all.rss
 Guardian Long Read | https://www.theguardian.com/news/series/the-long-read/rss
 Hidden Brain | https://hiddenbrain.org/feed/
 Quanta Mathematics | https://www.quantamagazine.org/mathematics/feed/
+The Honest Broker | https://www.honest-broker.com/feed | substack
+After Babel | https://www.afterbabel.com/feed | substack
+Freddie deBoer | https://freddiedeboer.substack.com/feed | substack
+Culture Study | https://annehelen.substack.com/feed | substack
+Derek Thompson | https://www.derekthompson.org/feed | substack
+Escaping Flatland | https://www.henrikkarlsson.xyz/feed | substack
 # World
 BBC News | https://feeds.bbci.co.uk/news/world/rss.xml
 The Guardian | https://www.theguardian.com/world/rss
@@ -178,6 +206,10 @@ Bellingcat | https://www.bellingcat.com/feed/
 Sky News | https://feeds.skynews.com/feeds/rss/world.xml
 The Japan Times | https://www.japantimes.co.jp/feed/
 Pew Research Center | https://www.pewresearch.org/feed/
+Comment is Freed | https://samf.substack.com/feed | substack
+Sinocism | https://sinocism.com/feed | substack
+Drop Site News | https://www.dropsitenews.com/feed | substack
+Phillips P. O’Brien | https://phillipspobrien.substack.com/feed | substack
 # Engineering
 Simon Willison | https://simonwillison.net/atom/everything/
 Lobsters | https://lobste.rs/rss
@@ -194,7 +226,7 @@ Phoronix | https://www.phoronix.com/rss.php
 CSS-Tricks | https://css-tricks.com/feed/
 Smashing Magazine | https://www.smashingmagazine.com/feed/
 Netflix TechBlog | https://netflixtechblog.com/feed
-The Pragmatic Engineer | https://newsletter.pragmaticengineer.com/feed
+The Pragmatic Engineer | https://newsletter.pragmaticengineer.com/feed | substack
 InfoQ | https://feed.infoq.com/
 Raspberry Pi | https://www.raspberrypi.com/news/feed/
 Meta Engineering | https://engineering.fb.com/feed/
@@ -235,7 +267,7 @@ Sentry | https://blog.sentry.io/feed.xml
 ClickHouse | https://clickhouse.com/rss.xml
 Zed | https://zed.dev/blog.rss
 Backblaze | https://www.backblaze.com/blog/feed/
-Sebastian Raschka | https://magazine.sebastianraschka.com/feed
+Sebastian Raschka | https://magazine.sebastianraschka.com/feed | substack
 Quanta Computer Science | https://www.quantamagazine.org/computer-science/feed/
 Julia Evans | https://jvns.ca/atom.xml
 Coding Horror | https://blog.codinghorror.com/rss/
@@ -276,17 +308,44 @@ Retool | https://retool.com/blog#page
 Turso | https://turso.tech/blog#page
 Antithesis | https://antithesis.com/blog/#page
 Warp | https://www.warp.dev/blog#page
+Better Engineers | https://betterengineers.substack.com/feed | substack
+The Peterman Post | https://www.developing.dev/feed | substack
+Architecture Weekly | https://www.architecture-weekly.com/feed | substack
+Level Up Coding | https://blog.levelupcoding.com/feed | substack
+Tech World With Milan | https://newsletter.techworld-with-milan.com/feed | substack
+Strategize Your Career | https://strategizeyourcareer.com/feed | substack
+Engineer's Codex | https://read.engineerscodex.com/feed | substack
+The Hybrid Hacker | https://hybridhacker.email/feed | substack
+Coding Challenges | https://codingchallenges.substack.com/feed | substack
+AlgoMaster | https://blog.algomaster.io/feed | substack
+The T-Shaped Dev | https://thetshaped.dev/feed | substack
+Engineering Enablement | https://newsletter.getdx.com/feed | substack
+The Engineering Manager | https://theengineeringmanager.substack.com/feed | substack
+Computer, Enhance! | https://www.computerenhance.com/feed | substack
+Confessions of a Code Addict | https://blog.codingconfessions.com/feed | substack
+Craft Better Software | https://craftbettersoftware.com/feed | substack
+Vu Trinh | https://vutr.substack.com/feed | substack
+SeattleDataGuy | https://seattledataguy.substack.com/feed | substack
+Effective Android | https://newsletter.jorgecastillo.dev/feed | substack
+Refactoring | https://refactoring.fm/feed | substack
+System Design Newsletter | https://newsletter.systemdesign.one/feed | substack
+Tidy First? | https://newsletter.kentbeck.com/feed | substack
+Architecture Notes | https://architecturenotes.co/feed | substack
+Elevate | https://addyo.substack.com/feed | substack
+Engineering Leadership | https://newsletter.eng-leadership.com/feed | substack
+Data Engineering Weekly | https://www.dataengineeringweekly.com/feed | substack
+Wes Kao | https://newsletter.weskao.com/feed | substack
 # AI
 Google DeepMind | https://deepmind.google/blog/rss.xml
 OpenAI News | https://openai.com/news/rss.xml
 Hugging Face | https://huggingface.co/blog/feed.xml
-Import AI | https://importai.substack.com/feed
-One Useful Thing | https://www.oneusefulthing.org/feed
-Interconnects | https://www.interconnects.ai/feed
+Import AI | https://importai.substack.com/feed | substack
+One Useful Thing | https://www.oneusefulthing.org/feed | substack
+Interconnects | https://www.interconnects.ai/feed | substack
 Ars Technica AI | https://arstechnica.com/ai/feed/
 The Verge AI | https://www.theverge.com/rss/ai-artificial-intelligence/index.xml
 MIT News AI | https://news.mit.edu/rss/topic/artificial-intelligence2
-Understanding AI | https://www.understandingai.org/feed
+Understanding AI | https://www.understandingai.org/feed | substack
 Latent Space | https://www.latent.space/feed
 Google Research | https://research.google/blog/rss/
 Mistral AI | https://mistral.ai/news/rss
@@ -295,6 +354,13 @@ Apple Machine Learning | https://machinelearning.apple.com/rss.xml
 Anthropic News | https://www.anthropic.com/news#page
 Anthropic Research | https://www.anthropic.com/research#page
 Cursor | https://cursor.com/blog#page
+AI Snake Oil | https://www.normaltech.ai/feed | substack
+Marcus on AI | https://garymarcus.substack.com/feed | substack
+Don't Worry About the Vase | https://thezvi.substack.com/feed | substack
+Dwarkesh Podcast | https://www.dwarkesh.com/feed | substack
+ChinaTalk | https://www.chinatalk.media/feed | substack
+The Algorithmic Bridge | https://www.thealgorithmicbridge.com/feed | substack
+Hyperdimensional | https://www.hyperdimensional.co/feed | substack
 # Space
 Space.com | https://www.space.com/feeds/all
 Universe Today | https://www.universetoday.com/feed
@@ -315,6 +381,8 @@ BBC Health | https://feeds.bbci.co.uk/news/health/rss.xml
 Science-Based Medicine | https://sciencebasedmedicine.org/feed/
 PsyPost | https://www.psypost.org/feed/
 Stronger by Science | https://www.strongerbyscience.com/feed/
+Ground Truths | https://erictopol.substack.com/feed | substack
+Sensible Medicine | https://www.sensible-med.com/feed | substack
 # Business
 NPR Business | https://feeds.npr.org/1006/rss.xml
 Fast Company | https://www.fastcompany.com/latest/rss
@@ -328,11 +396,15 @@ Planet Money | https://www.npr.org/rss/podcast.php?id=510289
 A Wealth of Common Sense | https://awealthofcommonsense.com/feed/
 Of Dollars and Data | https://ofdollarsanddata.com/feed/
 Mr. Money Mustache | https://www.mrmoneymustache.com/feed/
-Noahpinion | https://www.noahpinion.blog/feed
-Construction Physics | https://www.construction-physics.com/feed
+Noahpinion | https://www.noahpinion.blog/feed | substack
+Construction Physics | https://www.construction-physics.com/feed | substack
 Entrepreneur | https://www.entrepreneur.com/latest.rss
 Inc. | https://www.inc.com/rss/
 BBC Business | https://feeds.bbci.co.uk/news/business/rss.xml
+Apricitas Economics | https://www.apricitas.io/feed | substack
+Kyla Scanlon | https://kyla.substack.com/feed | substack
+Paul Krugman | https://paulkrugman.substack.com/feed | substack
+BIG by Matt Stoller | https://www.thebignewsletter.com/feed | substack
 # Politics
 Politico | https://rss.politico.com/politics-news.xml
 NPR Politics | https://feeds.npr.org/1014/rss.xml
@@ -345,6 +417,13 @@ The Dispatch | https://thedispatch.com/feed/
 SCOTUSblog | https://www.scotusblog.com/feed/
 National Review | https://www.nationalreview.com/feed/
 Mother Jones | https://www.motherjones.com/feed/
+Letters from an American | https://heathercoxrichardson.substack.com/feed | substack
+The Free Press | https://www.thefp.com/feed | substack
+Silver Bulletin | https://www.natesilver.net/feed | substack
+Strength In Numbers | https://www.gelliottmorris.com/feed | substack
+Popular Information | https://popular.info/feed | substack
+Persuasion | https://www.persuasion.community/feed | substack
+Civil Discourse | https://joycevance.substack.com/feed | substack
 # History
 Smithsonian History | https://www.smithsonianmag.com/rss/history/
 Archaeology Magazine | https://archaeology.org/feed/
@@ -353,6 +432,9 @@ The History Blog | https://www.thehistoryblog.com/feed
 Medievalists.net | https://www.medievalists.net/feed/
 A Collection of Unmitigated Pedantry | https://acoup.blog/feed/
 Futility Closet | https://www.futilitycloset.com/feed/
+Age of Invention | https://www.ageofinvention.xyz/feed | substack
+Res Obscura | https://resobscura.substack.com/feed | substack
+Weird Medieval Guys | https://weirdmedievalguys.substack.com/feed | substack
 # Books
 The Paris Review | https://www.theparisreview.org/blog/feed/
 Electric Literature | https://electricliterature.com/feed/
@@ -366,6 +448,10 @@ London Review of Books | https://www.lrb.co.uk/feeds/rss
 Public Books | https://www.publicbooks.org/feed/
 NPR Books | https://feeds.npr.org/1032/rss.xml
 Words Without Borders | https://wordswithoutborders.org/feed/
+Story Club with George Saunders | https://georgesaunders.substack.com/feed | substack
+Counter Craft | https://countercraft.substack.com/feed | substack
+The Biblioracle Recommends | https://biblioracle.substack.com/feed | substack
+Personal Canon | https://www.personalcanon.com/feed | substack
 # Film & TV
 IndieWire | https://www.indiewire.com/feed/
 Variety | https://variety.com/feed/
@@ -379,6 +465,7 @@ Guardian Film | https://www.theguardian.com/film/rss
 Den of Geek | https://www.denofgeek.com/feed/
 MUBI Notebook | https://mubi.com/notebook/posts.atom
 The Film Stage | https://thefilmstage.com/feed/
+The Ankler | https://theankler.com/feed | substack
 # Music
 Pitchfork | https://pitchfork.com/feed/feed-news/rss
 Stereogum | https://stereogum.com/feed/
@@ -393,6 +480,10 @@ MusicRadar | https://www.musicradar.com/feeds/all
 Synthtopia | https://www.synthtopia.com/feed/
 Loudwire | https://loudwire.com/feed/
 JazzTimes | https://jazztimes.com/feed/
+Stat Significant | https://www.statsignificant.com/feed | substack
+Can't Get Much Higher | https://www.cantgetmuchhigher.com/feed | substack
+Tone Glow | https://toneglow.substack.com/feed | substack
+Flow State | https://www.flowstate.fm/feed | substack
 # Games
 Polygon | https://www.polygon.com/feed/
 Kotaku | https://kotaku.com/rss
@@ -409,6 +500,8 @@ VGC | https://www.videogameschronicle.com/feed/
 GamesIndustry.biz | https://www.gamesindustry.biz/feed
 Destructoid | https://www.destructoid.com/feed/
 Push Square | https://www.pushsquare.com/feeds/latest
+GameDiscoverCo | https://newsletter.gamediscover.co/feed | substack
+Game File | https://www.gamefile.news/feed | substack
 # Sport
 BBC Sport | https://feeds.bbci.co.uk/sport/rss.xml
 Guardian Sport | https://www.theguardian.com/sport/rss
@@ -426,6 +519,9 @@ Outside | https://www.outsideonline.com/feed/
 iRunFar | https://www.irunfar.com/feed
 Hoops Rumors | https://www.hoopsrumors.com/feed
 The Equalizer | https://equalizersoccer.com/feed/
+JoeBlogs | https://www.joeposnanski.com/feed | substack
+Neil Paine | https://neilpaine.substack.com/feed | substack
+Grace on Football | https://www.graceonfootball.com/feed | substack
 # Food
 Eater | https://www.eater.com/rss/index.xml
 Smitten Kitchen | https://smittenkitchen.com/feed/
@@ -442,6 +538,10 @@ Perfect Daily Grind | https://perfectdailygrind.com/feed/
 Civil Eats | https://civileats.com/feed/
 The Kitchn | https://www.thekitchn.com/main.rss
 Love and Lemons | https://www.loveandlemons.com/feed/
+What To Cook When You Don’t Feel Like It | https://whattocook.substack.com/feed | substack
+Vittles | https://www.vittlesmagazine.com/feed | substack
+Kitchen Projects | https://kitchenprojects.substack.com/feed | substack
+Snaxshot | https://www.snaxshot.com/feed | substack
 # Travel
 Smithsonian Travel | https://www.smithsonianmag.com/rss/travel/
 Guardian Travel | https://www.theguardian.com/travel/rss
@@ -454,6 +554,7 @@ Roads & Kingdoms | https://roadsandkingdoms.com/feed/
 Adventure Journal | https://www.adventure-journal.com/feed/
 View from the Wing | https://viewfromthewing.com/feed/
 BBC Travel | https://www.bbc.com/travel/feed.rss
+Shangrilogs | https://shangrilogs.substack.com/feed | substack
 # Cars & Cities
 Jalopnik | https://www.jalopnik.com/feed/
 Electrek | https://electrek.co/feed/
@@ -467,28 +568,42 @@ CleanTechnica | https://cleantechnica.com/feed/
 Streetsblog | https://usa.streetsblog.org/feed
 Strong Towns | https://www.strongtowns.org/journal?format=rss
 Motor1 | https://www.motor1.com/rss/articles/all/
+Changing Lanes | https://www.changinglanesnewsletter.com/feed | substack
 # Life
 Lifehacker | https://lifehacker.com/feed/rss
 Cup of Jo | https://cupofjo.com/feed/
 Raptitude | https://www.raptitude.com/feed/
 Gardenista | https://www.gardenista.com/feed/
-Garden Rant | https://gardenrant.com/feed
+Garden Rant | https://gardenrant.com/feed | substack
 Tiny Buddha | https://tinybuddha.com/feed/
 Cal Newport | https://calnewport.com/feed/
-Austin Kleon | https://austinkleon.com/feed/
+Austin Kleon | https://austinkleon.com/feed/ | substack
 Popular Woodworking | https://www.popularwoodworking.com/feed/
 Make: | https://makezine.com/feed/
 The Art of Manliness | https://www.artofmanliness.com/feed/
 Guardian Life and Style | https://www.theguardian.com/lifeandstyle/rss
 Psychology Today | https://www.psychologytoday.com/us/front/feed
 McSweeney's | https://feeds.feedburner.com/mcsweeneys
+The Art of Noticing | https://robwalker.substack.com/feed | substack
+Letters of Note | https://news.lettersofnote.com/feed | substack
+Dense Discovery | https://www.densediscovery.com/feed/
 """
+
+private const val LETTER = " | substack"
+private val letters = LISTING.lineSequence().filter { it.endsWith(LETTER) }
+    .mapTo(HashSet()) { it.removeSuffix(LETTER).substringAfterLast(" | ") }
+
+/** Newsletters with their own address that the reader added. */
+val foundLetters: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+/** Substack newsletters, many of which live at an address of their own. */
+fun isSubstack(url: String) = url in letters || url in foundLetters || url.substringAfter("://").substringBefore('/').endsWith(".substack.com")
 
 val catalog: List<Feed> = buildList {
     var topic = ""
     for (line in LISTING.lineSequence()) when {
         line.startsWith("# ") -> topic = line.drop(2)
-        " | " in line -> add(Feed(line.substringAfterLast(" | "), line.substringBeforeLast(" | "), topic))
+        " | " in line -> line.removeSuffix(LETTER).let { add(Feed(it.substringAfterLast(" | "), it.substringBeforeLast(" | "), topic)) }
     }
 }
 val catalogUrls: Set<String> = catalog.mapTo(HashSet()) { it.url }
