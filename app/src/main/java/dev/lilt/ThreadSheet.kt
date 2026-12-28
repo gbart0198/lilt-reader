@@ -1,9 +1,13 @@
 package dev.lilt
 
 import android.animation.ValueAnimator
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -20,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -27,6 +32,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +42,8 @@ import androidx.compose.ui.unit.*
 import kotlinx.coroutines.CancellationException
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,8 +97,20 @@ fun ThreadSheet(id: String, visible: Boolean, reading: Reading, paper: Color, te
     }
 }
 
-private class Fold(opening: Boolean) {
-    val openness = Animatable(if (opening) 0f else 1f)
+private class Fold(private val opening: Boolean, val window: FoldWindow) {
+    // One clock for both hinges, including reversals in the middle of a tap.
+    val progress = Animatable(if (opening) 1f else 0f)
+    val openness get() = if (opening) FastOutSlowInEasing.transform(1f - progress.value)
+        else window.openness(progress.value)
+    fun paperScale(height: Float) = if (opening) openness else window.scale(height, progress.value)
+}
+
+// Measure the original text at its normal width. Trim before applying the fold,
+// so the layer begins with the exact scanline at the top of the reader.
+private fun Modifier.trimTop(cut: () -> Int) = clipToBounds().layout { measurable, constraints ->
+    val child = measurable.measure(constraints)
+    val skip = cut().coerceIn(0, child.height)
+    layout(child.width, child.height - skip) { child.place(0, -skip) }
 }
 
 private val Reply.inset get() = (minOf(depth, 4) * 12).dp
@@ -103,36 +124,59 @@ private fun ReplyList(thread: Discussion, reading: Reading, paper: Color, text: 
     val folded = remember(collapsed.value) { collapsed.value.toSet() }
     val rows = remember(thread, folded, active) { thread.visible(folded + active.keys) }
 
-    fun toggle(reply: Reply, index: Int) {
-        // A long comment may have scrolled its own heading out of sight.
-        if (scroll.firstVisibleItemIndex == index && scroll.firstVisibleItemScrollOffset > 0) {
-            scroll.requestScrollToItem(index)
-        }
+    fun toggle(reply: Reply, headingHeight: Int) {
         val id = reply.id
         val opening = id in collapsed.value
-        if (ValueAnimator.areAnimatorsEnabled()) motions.getOrPut(id) { Fold(opening) }
-        else motions.remove(id)
+        val animate = ValueAnimator.areAnimatorsEnabled()
+        if (!animate) motions.remove(id)
+        if (id !in motions) {
+            val row = scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }
+            val skipped = if (opening || row == null) 0 else (-row.offset).coerceAtLeast(0)
+            if (animate) motions[id] = Fold(opening, FoldWindow(skipped, headingHeight))
+            // Rebase the list and trim the same pixels from the row in ONE layout
+            // pass. No intermediate frame shows the start of a scrolled comment.
+            if (row != null && skipped > 0) scroll.requestScrollToItem(row.index)
+        }
         collapsed.value = if (opening) collapsed.value - id else collapsed.value + id
     }
     // Independent hinges for adjacent rows. A second tap reverses in place.
     for ((id, fold) in active) key(id) {
         val closing = id in folded
         LaunchedEffect(fold, closing) {
-            fold.openness.animateTo(if (closing) 0f else 1f,
-                tween(if (closing) 340 else 380, easing = FastOutSlowInEasing))
+            val target = if (closing) 1f else 0f
+            val duration = if (closing) COLLAPSE_MS else 380
+            val remaining = (duration * abs(target - fold.progress.value)).roundToInt().coerceAtLeast(120)
+            fold.progress.animateTo(target, tween(remaining, easing = LinearEasing))
+            if (!closing && fold.window.skipped > 0) {
+                // A second tap reversed this collapse. Put the clipped pixels back
+                // without changing the visible line or stealing another row's anchor.
+                val anchor = scroll.layoutInfo.visibleItemsInfo.firstOrNull()
+                if (anchor?.key == id) {
+                    scroll.requestScrollToItem(anchor.index, fold.window.skipped - anchor.offset)
+                }
+            }
             motions.remove(id)
         }
     }
 
     BoxWithConstraints(modifier) {
         val viewport = maxHeight
-        LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = 20.dp)) {
-            itemsIndexed(rows, key = { _, reply -> reply.id }) { index, reply ->
+        // An interrupted fold must put its cropped prefix back under the same
+        // anchor. Only guard that brief reversal, never a normal collapse.
+        val restoring = active.any { (id, fold) -> id !in folded && fold.window.skipped > 0 }
+        LazyColumn(Modifier.fillMaxSize(), state = scroll, userScrollEnabled = !restoring,
+            contentPadding = PaddingValues(bottom = 20.dp)) {
+            items(rows, key = { it.id }) { reply ->
                 val moving = active[reply.id]
                 val closed = reply.id in folded
-                val onTap = { toggle(reply, index) }
+                var headingHeight by remember { mutableIntStateOf(0) }
+                val onTap = { toggle(reply, headingHeight) }
                 Column(Modifier.branch(reply.inset, accent)) {
-                    ReplyHeading(reply, closed, moving, text, accent, onTap)
+                    val heading = if (moving != null && moving.window.skipped > 0) {
+                        Modifier.trimTop { moving.window.headingCut(moving.progress.value) }
+                    } else Modifier
+                    ReplyHeading(reply, closed, moving, text, accent, onTap,
+                        heading.onSizeChanged { headingHeight = it.height })
                     if (moving != null) {
                         val children = remember(moving, folded, thread) {
                             val start = thread.replies.indexOf(reply) + 1
@@ -168,10 +212,13 @@ private fun Modifier.branch(indent: Dp, accent: Color): Modifier {
 private fun FoldingPage(root: Reply, children: List<Reply>, folded: Set<String>, reading: Reading,
                         text: Color, accent: Color, paper: Color, viewport: Dp, fold: Fold) {
     val rule = text.copy(.1f)
-    LazyColumn(Modifier.fillMaxWidth().paperFold(paper) { fold.openness.value }
+    LazyColumn(Modifier.fillMaxWidth().paperFold(paper, fold.window.skipped > 0, fold::paperScale)
         .heightIn(max = viewport).clearAndSetSemantics {}, userScrollEnabled = false) {
         item {
-            ReplyBody(root, reading, text)
+            val crop = fold.window.hiddenBody
+            if (crop > 0) {
+                Box(Modifier.trimTop { crop }) { ReplyBody(root, reading, text) }
+            } else ReplyBody(root, reading, text)
             if (children.isNotEmpty()) HorizontalDivider(color = rule)
         }
         itemsIndexed(children, key = { _, it -> it.id }) { index, child ->
@@ -184,13 +231,13 @@ private fun FoldingPage(root: Reply, children: List<Reply>, folded: Set<String>,
     }
     val extra = (children.lastOrNull()?.inset ?: root.inset) - root.inset
     HorizontalDivider(Modifier.drawWithContent {
-        clipRect(left = extra.toPx() * fold.openness.value) { this@drawWithContent.drawContent() }
+        clipRect(left = extra.toPx() * fold.openness) { this@drawWithContent.drawContent() }
     }, color = rule)
 }
 
 @Composable
 private fun ReplyHeading(reply: Reply, closed: Boolean, motion: Fold?, text: Color, accent: Color,
-                         toggle: (() -> Unit)?) {
+                         toggle: (() -> Unit)?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val count = reply.descendants + 1
     val label = if (closed) "Expand comment" else "Collapse comment"
@@ -198,7 +245,7 @@ private fun ReplyHeading(reply: Reply, closed: Boolean, motion: Fold?, text: Col
     val date = remember(reply.time) {
         if (reply.time > 0) DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(reply.time)) else ""
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
             .clickable(enabled = toggle != null, role = Role.Button, onClickLabel = label) { toggle?.invoke() }
             .semantics {
@@ -209,14 +256,16 @@ private fun ReplyHeading(reply: Reply, closed: Boolean, motion: Fold?, text: Col
                 contentAlignment = Alignment.Center) {
                 Box(Modifier.size(11.dp, 1.6.dp).background(accent))
                 Box(Modifier.size(11.dp, 1.6.dp).graphicsLayer {
-                    val open = motion?.openness?.value ?: if (closed) 0f else 1f
+                    val open = motion?.openness ?: if (closed) 0f else 1f
                     rotationZ = 90f * (1f - open)
                     alpha = 1f - open
                 }.background(accent))
             }
             Text(author, Modifier.weight(1f), color = accent, fontWeight = FontWeight.Bold,
                 fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Crossfade(closed, animationSpec = tween(180)) { hidden ->
+            AnimatedContent(closed, transitionSpec = {
+                (fadeIn(tween(95, delayMillis = 75)) togetherWith fadeOut(tween(75))).using(null)
+            }) { hidden ->
                 Text(if (hidden) "$count hidden" else date, color = if (hidden) accent else text.copy(.67f),
                     fontSize = 12.sp, fontWeight = if (hidden) FontWeight.Medium else FontWeight.Normal)
             }

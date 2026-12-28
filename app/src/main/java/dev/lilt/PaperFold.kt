@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -20,10 +21,10 @@ import kotlin.math.sqrt
  * next comment, but the page itself is measured flat. Replay that single layer
  * through each trapezoid, so even the lettering follows the crease.
  */
-internal fun Modifier.paperFold(paper: Color, openness: () -> Float): Modifier =
+internal fun Modifier.paperFold(paper: Color, returningHeading: Boolean, openness: (Float) -> Float): Modifier =
     clipToBounds().layout { measurable, constraints ->
         val page = measurable.measure(constraints)
-        layout(page.width, (page.height * openness()).roundToInt()) { page.place(0, 0) }
+        layout(page.width, (page.height * openness(page.height.toFloat())).roundToInt()) { page.place(0, 0) }
     }.drawWithCache {
         val width = size.width
         val pairs = (size.height / 124.dp.toPx()).roundToInt().coerceIn(1, 6)
@@ -33,17 +34,19 @@ internal fun Modifier.paperFold(paper: Color, openness: () -> Float): Modifier =
         val source = FloatArray(8)
         val target = FloatArray(8)
         val night = paper.luminance() < .35f
-        val shadow = Color.Black.copy(if (night) .53f else .29f)
+        val shadow = Color.Black.copy(if (night) .53f else .255f)
         val light = Color.White.copy(if (night) .17f else .68f)
+        val lip = Brush.verticalGradient(listOf(Color.Black.copy(if (night) .14f else .052f),
+            Color.Transparent), endY = 11.dp.toPx())
         val shades = List(strips) { i ->
-            val stops = if (i % 2 == 0) arrayOf(0f to shadow.copy(.035f),
-                .72f to shadow.copy(shadow.alpha * .48f), 1f to shadow)
+            val stops = if (i % 2 == 0) arrayOf(0f to shadow.copy(.022f),
+                .72f to shadow.copy(shadow.alpha * .45f), 1f to shadow)
             else arrayOf(0f to shadow.copy(.12f), .45f to Color.Transparent,
                 .97f to light.copy(light.alpha * .68f), 1f to light)
             Brush.verticalGradient(*stops, startY = i * span, endY = (i + 1) * span)
         }
         onDrawWithContent {
-            val open = openness()
+            val open = openness(size.height)
             if (open >= 1f) {
                 drawContent()
                 return@onDrawWithContent
@@ -71,9 +74,13 @@ internal fun Modifier.paperFold(paper: Color, openness: () -> Float): Modifier =
                 canvas.concat(matrix)
                 canvas.clipRect(0f, top, width, bottom)
                 drawContent()
-                drawRect(paper, alpha = .3f * (1f - local))
+                drawRect(paper, alpha = .64f * (1f - local).pow(1.35f))
                 drawRect(shades[i], alpha = tilt)
                 canvas.restoreToCount(save)
+            }
+            if (returningHeading) {
+                val strength = minOf(1f, (1f - open) * 8f, size.height * open / 32.dp.toPx())
+                drawRect(lip, alpha = strength)
             }
         }
     }.graphicsLayer {
