@@ -21,7 +21,10 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import androidx.compose.foundation.pager.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 
@@ -32,7 +35,34 @@ fun Discover(vm: Shelf) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var why by remember { mutableStateOf(false) }
-    var dismissing by remember { mutableStateOf<Story?>(null) }
+    val haptic = LocalHapticFeedback.current
+    val accessibility = LocalAccessibilityManager.current
+    var dismissal by remember { mutableStateOf<Dismissal?>(null) }
+    fun undo(d: Dismissal) {
+        vm.undo(d)
+        dismissal = null
+        val page = vm.picks.indexOfFirst { it.story.id == d.before.id }
+        if (page >= 0) scope.launch { pager.animateScrollToPage(page) }
+    }
+    fun turnDown(s: Story) {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        scope.launch {
+            val result = vm.notInterested(s) ?: return@launch
+            dismissal = result
+            // Wait for the new order, then move on, unless the reader already did.
+            withFrameNanos { }
+            val page = vm.picks.indexOfFirst { it.story.id == s.id }
+            if (pager.currentPage == page && !pager.isScrollInProgress && page < vm.picks.lastIndex)
+                pager.animateScrollToPage(page + 1, animationSpec = tween(420))
+        }
+    }
+    LaunchedEffect(dismissal) {
+        if (dismissal != null) {
+            kotlinx.coroutines.delay(accessibility?.calculateRecommendedTimeoutMillis(7000,
+                containsText = true, containsControls = true) ?: 7000)
+            dismissal = null
+        }
+    }
     LaunchedEffect(social) {
         if (social) return@LaunchedEffect
         vm.enterDiscover()
@@ -127,11 +157,26 @@ fun Discover(vm: Shelf) {
                                 if (s.saved) coral else cream, glass) { vm.save(s) }
                             Round("share-2", "Share", cream, glass) { share(context, s) }
                         }
-                        if (!short) Row(Modifier.align(Alignment.CenterHorizontally).height(25.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            if (page < vm.picks.lastIndex) Glyph("chevron-up", cream.copy(.7f), 15.dp)
-                            Text(if (page == vm.picks.lastIndex) "  End of this edition" else "  Swipe up for more",
-                                fontSize = 12.sp, color = cream.copy(.75f))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(Modifier.clip(CircleShape)
+                                .background(if (s.dismissed) coral.copy(.2f) else Color.Transparent)
+                                .border(1.dp, if (s.dismissed) coral else cream.copy(.42f), CircleShape)
+                                .clickable(role = Role.Button, onClickLabel = if (s.dismissed) "Undo" else null) {
+                                    if (s.dismissed) { vm.undo(s); dismissal = null } else turnDown(s)
+                                }
+                                .semantics { selected = s.dismissed }
+                                .heightIn(min = 44.dp).padding(horizontal = 15.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Glyph("eye-off", if (s.dismissed) coral else cream, 17.dp)
+                                Text("Not interested", Modifier.padding(start = 8.dp), color = if (s.dismissed) coral else cream,
+                                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                            if (!short) Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (page < vm.picks.lastIndex) Glyph("chevron-up", cream.copy(.7f), 15.dp)
+                                Text(if (page == vm.picks.lastIndex) "End of this edition" else "  Swipe for more",
+                                    fontSize = 12.sp, color = cream.copy(.75f))
+                            }
                         }
                     }
                 }
@@ -175,22 +220,34 @@ fun Discover(vm: Shelf) {
             else Round("refresh-cw", "Refresh picks", cream) {
                 scope.launch { pager.scrollToPage(0); vm.enterDiscover(true) }
             }
-            if (!social && vm.picks.isNotEmpty()) Round("eye-off", "Not interested", cream) {
-                dismissing = vm.picks.getOrNull(pager.currentPage)?.story?.id?.let { vm.byId[it] }
+        }
+        var last by remember { mutableStateOf<Dismissal?>(null) }
+        SideEffect { dismissal?.let { last = it } }
+        AnimatedVisibility(dismissal != null && !social, Modifier.align(Alignment.TopCenter).statusBarsPadding()
+            .displayCutoutPadding().padding(top = 60.dp, start = 16.dp, end = 16.dp),
+            enter = fadeIn(tween(220)) + slideInVertically(tween(320)) { -it / 2 },
+            exit = fadeOut(tween(200)) + slideOutVertically(tween(240)) { -it / 2 }) {
+            val shown = dismissal ?: last ?: return@AnimatedVisibility
+            Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cream)
+                .semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                    Text(if (shown.subjects.isEmpty()) "Fewer stories like that"
+                        else "Fewer " + shown.subjects.joinToString(" and ") + " stories",
+                        color = dusk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("You’ll still see " + (vm.sources[shown.before.feedUrl]?.name ?: "this feed"),
+                        color = dusk.copy(.75f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                TextButton({ undo(shown) }, Modifier.heightIn(min = 48.dp)) {
+                    Text("Undo", color = Color(0xFF832F4F), fontFamily = Sans, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                }
             }
         }
-    }
-    dismissing?.let { story ->
-        AlertDialog(onDismissRequest = { dismissing = null }, containerColor = sheet,
-            title = { Text("Less like this?", fontFamily = Display) },
-            text = { Text("Hide this story and recommend fewer like it.", fontFamily = Sans) },
-            confirmButton = { TextButton({ vm.dismiss(story); dismissing = null }) { Text("Hide story") } },
-            dismissButton = { TextButton({ dismissing = null }) { Text("Cancel") } })
     }
     if (why) AlertDialog(onDismissRequest = { why = false }, containerColor = sheet,
         title = { Text(if (social) "Links from your feeds" else "How Discover works", fontFamily = Display) },
         text = {
-            Text(if (social) "Lilt finds links to X and Reddit posts in feeds you follow. Stories linking to the same post appear together, with posts mentioned by several feeds first.\n\nThe headlines and images are from your feeds. Lilt doesn’t poll either social network. Open a post to visit the original site." else "Swipe through stories from feeds you don’t follow yet. Tap the heart to get more like a story. A like counts six times as much as an open, and a bookmark counts twice.\n\nUse the crossed-out eye for fewer like it. Lilt ranks stories on this phone using your reading and the feeds you follow.",
+            Text(if (social) "Lilt finds links to X and Reddit posts in feeds you follow. Stories linking to the same post appear together, with posts mentioned by several feeds first.\n\nThe headlines and images are from your feeds. Lilt doesn’t poll either social network. Open a post to visit the original site." else "Swipe through stories from feeds you don’t follow yet. Tap the heart to get more like a story. A like counts six times as much as an open, and a bookmark counts twice.\n\nTap Not interested for fewer stories on the same subject, such as politics. The feed stays, with its other stories. Liking or reading that subject again brings it back.\n\nLilt ranks stories on this phone using your reading and the feeds you follow.",
                 fontFamily = Sans, fontSize = 16.sp, lineHeight = 23.sp)
         }, confirmButton = { TextButton({ why = false }) { Text("Got it") } })
 }

@@ -162,4 +162,13 @@ class SyndicationTest {
         }
         assertNull(extractArticle("<article hidden><p>$report</p></article>", url))
     }
+
+    @Test fun keepsPublisherCategories() {
+        val item = parseFeed(rss("""<item><title>A</title><category><![CDATA[US politics]]></category>
+            <category>Policy &amp; Law</category><category>US politics</category></item>"""), url, 0).stories.single()
+        assertEquals("US politics\nPolicy & Law", item.tags)
+        val entry = parseFeed("""<feed><title>F</title><entry><title>B</title><id>1</id>
+            <category term="tech"/><category term="x" label="Science"/></entry></feed>""", url, 0).stories.single()
+        assertEquals("tech\nScience", entry.tags)
+    }
 }

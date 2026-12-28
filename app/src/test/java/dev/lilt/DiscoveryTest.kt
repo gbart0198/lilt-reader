@@ -109,7 +109,7 @@ class DiscoveryTest {
         val candidates = listOf(story("4", "a"), story("5", "b"))
         assertEquals("5", discover(history + candidates, sources, now).first().story.id)
         val dismissed = history.first().copy(dismissed = true)
-        assertEquals("5", discover(candidates + dismissed, sources, now).first().story.id)
+        assertEquals("5", discover(candidates + dismissed + history.last(), sources, now).first().story.id)
     }
 
     @Test fun bulkMarkingIsNotReadingAndAnImpressionDoesNotMeanDislike() {
@@ -140,5 +140,80 @@ class DiscoveryTest {
         val similar = story("5", "b", "Active volcanoes")
         val other = story("6", "b", "Stars")
         assertEquals(other, discover(listOf(disliked, similar, other), feeds, now).first().story)
+    }
+
+    private val outlets = listOf(Feed("atl", "The Atlantic", "Ideas"), Feed("verge", "The Verge", "Technology"),
+        Feed("bbc", "BBC News", "World"))
+    private val politics = story("p1", "atl", "Congress returns for a vote on the budget")
+    private val fresh = listOf(
+        story("p2", "atl", "The senator who wants to be president"),
+        story("t2", "atl", "What your smartphone does all night"),
+        story("p3", "verge", "Lawmakers question the governor"),
+        story("t3", "verge", "A laptop with two screens"),
+        story("p4", "bbc", "Election results are due on Sunday"),
+        story("w4", "bbc", "Elephants return to the valley")
+    )
+    private fun order(vararg history: Story) = discover(history.toList() + fresh, outlets, now).map { it.story.id }
+
+    @Test fun notInterestedIsAboutTheSubjectAndNotTheFeed() {
+        val picks = order(politics.copy(dismissed = true, reactedAt = now))
+        assertEquals(setOf("t2", "t3", "w4"), picks.take(3).toSet())
+        assertEquals("Political stories get rarer, not banned", setOf("p2", "p3", "p4"), picks.drop(3).toSet())
+        // The feed's other stories are exactly as likely as before.
+        val twin = Feed("twin", "Twin", "Ideas")
+        val pair = listOf(story("a", "twin", "What a tablet does all night"), story("b", "atl", "What a tablet does all day"))
+        val ranked = discover(pair + politics.copy(dismissed = true, reactedAt = now), outlets + twin, now)
+        assertEquals(listOf("a", "b"), ranked.map { it.story.id })
+        assertEquals("Explore Ideas", ranked.last().reason)
+    }
+
+    @Test fun readingASubjectAgainBringsItBackButOldReadingDoesNot() {
+        val dismissed = politics.copy(dismissed = true, reactedAt = now)
+        fun read(id: Int, at: Long) = story("r$id", "gone", "Parliament debates, day $id").copy(readAt = at, openedAt = at)
+        val before = (1..5).map { read(it, now - 100 + it) }
+        val after = (1..5).map { read(it, now + it) }
+        assertTrue(order(*before.toTypedArray()).first().startsWith("p"))
+        assertEquals(setOf("t2", "t3", "w4"), order(*before.toTypedArray(), dismissed).take(3).toSet())
+        assertTrue(order(dismissed, *after.toTypedArray()).first().startsWith("p"))
+        val liked = story("l", "gone", "Parliament debates").copy(liked = true, reactedAt = now + 1)
+        assertTrue(order(dismissed, liked).first().startsWith("p"))
+    }
+
+    @Test fun aSubjectTheReaderEnjoysIsNotBlamedForAMixedStory() {
+        val mixed = story("m", "atl", "Congress questions chatbot makers")
+        assertEquals(setOf("politics", "AI"), turnedDown(mixed, listOf(mixed)).toSet())
+        val fan = story("f", "verge", "A better chatbot").copy(liked = true, reactedAt = now - 1)
+        assertEquals(listOf("politics"), turnedDown(mixed, listOf(mixed, fan)))
+        assertTrue(turnedDown(story("x", "atl", "Lost and found"), emptyList()).isEmpty())
+    }
+
+    @Test fun oneOldReadDoesNotShiftTheBlame() {
+        val mixed = story("m", "atl", "Trump and Congress fight over hospital bill")
+        val opened = story("o", "bbc", "Parliament debates").copy(readAt = now - 5, openedAt = now - 5)
+        assertEquals(listOf("politics"), turnedDown(mixed, listOf(mixed, opened)))
+    }
+
+    @Test fun repeatedPressesOutweighFreshnessAndALikedFeed() {
+        val liked = story("l", "bbc", "Elephants return").copy(liked = true, reactedAt = now - 9)
+        val presses = (1..4).map { story("d$it", "gone", "Senate vote $it").copy(dismissed = true, reactedAt = now + it) }
+        val old = story("old", "atl", "What a tablet does all night").copy(published = now - 86_400_000L)
+        val picks = discover(listOf(liked, old, story("p", "bbc", "Congress adjourns")) + presses, outlets, now)
+        assertEquals("old", picks.first().story.id)
+    }
+
+    @Test fun feedBoilerplateIsNotHeldAgainstTheFeed() {
+        fun item(id: String, title: String) = story(id, "verge", title)
+            .copy(summary = "Article URL: https://news.example.com/item?id=$id Discuss this gizmo thread")
+        val others = listOf("Lost", "Found", "Quiet", "Round", "Seven").mapIndexed { i, t -> item("h$i", t) }
+        val rival = story("z", "atl", "Penny").copy(published = now - 3_600_000)
+        val picks = discover(others + rival + item("x", "Blue").copy(dismissed = true, reactedAt = now), outlets, now)
+        assertEquals("verge", picks.first().story.feedUrl)
+    }
+
+    @Test fun readingATurnedDownStoryTakesItBack() {
+        val read = politics.copy(dismissed = true, reactedAt = now, readAt = now + 1, openedAt = now + 1)
+        val picks = order(read)
+        assertTrue("p1" !in picks)
+        assertTrue(picks.first().startsWith("p"))
     }
 }

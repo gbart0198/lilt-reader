@@ -181,7 +181,10 @@ fun parseFeed(xml: String, url: String, now: Long): Parsed {
             id = digest(url, key.ifBlank { link.ifBlank { "$title\n$published\n$summary" } }),
             feedUrl = url, title = title.ifBlank { name }, link = link, summary = summary,
             html = fragment + thread, image = image, published = published,
-            author = item.authorName().ifBlank { defaultAuthor }
+            author = item.authorName().ifBlank { defaultAuthor },
+            tags = item.children().filter { it.tagName().substringAfter(':') == "category" }
+                .map { it.attr("label").ifBlank { it.attr("term") }.ifBlank { it.plain() }.replace('\n', ' ').trim().take(60) }
+                .filter { it.isNotEmpty() }.distinct().take(12).joinToString("\n")
         )
     }.distinctBy { it.id }.take(50).toList()
     require(stories.isNotEmpty()) { "No stories in feed" }

@@ -18,7 +18,11 @@ data class Story(
     val progress: Float = 0f,
     val liked: Boolean = false,
     val openedAt: Long = 0L,
-    val seenAt: Long = 0L
+    val seenAt: Long = 0L,
+    // When the reader last liked, saved or turned down the story, so newer choices can outweigh older ones.
+    val reactedAt: Long = 0L,
+    // The publisher's own categories, one per line.
+    val tags: String = ""
 )
 
 data class Parsed(val name: String, val stories: List<Story>)

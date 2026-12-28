@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.database.sqlite.transaction
 
 // Writes are serialized by Shelf. Read-only coverage scans use their own cursor off the UI thread.
-class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 2) {
+class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE feeds(url TEXT PRIMARY KEY, name TEXT, topic TEXT, followed INTEGER)")
         db.execSQL("""CREATE TABLE stories(
@@ -15,7 +15,8 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 2) 
             html TEXT, image TEXT, author TEXT, published INTEGER, fetched INTEGER,
             readAt INTEGER DEFAULT 0, saved INTEGER DEFAULT 0, dismissed INTEGER DEFAULT 0,
             progress REAL DEFAULT 0, expanded INTEGER DEFAULT 0, liked INTEGER DEFAULT 0,
-            openedAt INTEGER DEFAULT 0, seenAt INTEGER DEFAULT 0, feedCopy TEXT
+            openedAt INTEGER DEFAULT 0, seenAt INTEGER DEFAULT 0, feedCopy TEXT,
+            reactedAt INTEGER DEFAULT 0, tags TEXT
         )""")
         db.execSQL("CREATE INDEX byfeed ON stories(feed, fetched DESC)")
     }
@@ -23,6 +24,10 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 2) 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // Preserve the feed's own links even when a reader fetches longer publisher text.
         if (oldVersion < 2) db.execSQL("ALTER TABLE stories ADD COLUMN feedCopy TEXT")
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE stories ADD COLUMN reactedAt INTEGER DEFAULT 0")
+            db.execSQL("ALTER TABLE stories ADD COLUMN tags TEXT")
+        }
     }
 
     fun feeds(): List<Feed> {
@@ -43,14 +48,15 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 2) 
 
     fun stories(): List<Story> = buildList {
         readableDatabase.rawQuery("""SELECT id,feed,title,link,summary,image,author,published,
-            readAt,saved,dismissed,progress,liked,openedAt,seenAt FROM stories
+            readAt,saved,dismissed,progress,liked,openedAt,seenAt,reactedAt,tags FROM stories
             ORDER BY CASE WHEN published > 0 THEN published ELSE fetched END DESC, rowid ASC""", null).use {
             while (it.moveToNext()) add(Story(
                 id = it.getString(0), feedUrl = it.getString(1), title = it.getString(2),
                 link = it.getString(3), summary = it.getString(4), image = it.getString(5),
                 author = it.getString(6), published = it.getLong(7), readAt = it.getLong(8),
                 saved = it.getInt(9) == 1, dismissed = it.getInt(10) == 1, progress = it.getFloat(11),
-                liked = it.getInt(12) == 1, openedAt = it.getLong(13), seenAt = it.getLong(14)
+                liked = it.getInt(12) == 1, openedAt = it.getLong(13), seenAt = it.getLong(14),
+                reactedAt = it.getLong(15), tags = it.getString(16).orEmpty()
             ))
         }
     }
@@ -91,7 +97,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 2) 
 
     fun flags(stories: List<Story>) {
         writableDatabase.transaction {
-            compileStatement("UPDATE stories SET readAt=?, saved=?, dismissed=?, progress=?, liked=?, openedAt=?, seenAt=? WHERE id=?").use {
+            compileStatement("UPDATE stories SET readAt=?, saved=?, dismissed=?, progress=?, liked=?, openedAt=?, seenAt=?, reactedAt=? WHERE id=?").use {
                 for (s in stories) {
                     it.bindLong(1, s.readAt)
                     it.bindLong(2, if (s.saved) 1 else 0)
@@ -100,7 +106,8 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 2) 
                     it.bindLong(5, if (s.liked) 1 else 0)
                     it.bindLong(6, s.openedAt)
                     it.bindLong(7, s.seenAt)
-                    it.bindString(8, s.id)
+                    it.bindLong(8, s.reactedAt)
+                    it.bindString(9, s.id)
                     it.executeUpdateDelete()
                 }
             }
@@ -119,6 +126,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 2) 
                     put("summary", s.summary)
                     put("image", s.image)
                     put("author", s.author)
+                    put("tags", s.tags)
                     put("published", s.published.takeIf { it in 0..(now + 86_400_000) } ?: 0L)
                     put("fetched", now)
                     put("html", s.html)

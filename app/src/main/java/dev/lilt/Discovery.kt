@@ -14,7 +14,7 @@ private val filler = setOf(
     "article", "comments", "url", "points", "right", "like", "most", "many", "another", "its"
 )
 
-private fun Story.terms() = word.findAll((title.take(300) + " " + summary.take(650)).lowercase())
+private fun Story.terms() = word.findAll((title.take(300) + " " + summary.take(650).replace(address, " ")).lowercase())
     .map { it.value }.filterNot { it in filler }.distinct().take(48)
 
 private fun String.linkKey(): String {
@@ -52,10 +52,24 @@ private data class Evidence(val name: String, val liked: Boolean)
 private class Signals {
     private val weights = mutableMapOf<String, Double>()
     private val sources = mutableMapOf<String, Evidence>()
+    fun turnDown(key: String, weight: Double) {
+        // One "Not interested" should be felt even after years of reading, but a few likes or
+        // reads must always be able to win the subject back.
+        val before = weights[key] ?: 0.0
+        weights[key] = (if (before > 0) before * .25 - weight else before - weight).coerceAtLeast(-12.0)
+    }
+    // How many times over a subject was turned down, less whatever interest came back since.
+    // Each press counts for more than the last: the first makes a subject rarer, a fourth all but ends it.
+    fun aversion(key: String): Double {
+        val times = -(weights[key] ?: 0.0).coerceAtMost(0.0) / 3
+        return .5 * times + .25 * times * times
+    }
+    fun interest(key: String) = (weights[key] ?: 0.0).coerceAtLeast(0.0)
     fun add(key: String, weight: Double, source: Evidence? = null) {
         if (key.isBlank()) return
         weights[key] = (weights[key] ?: 0.0) + weight
-        if (source != null && weight > 0 && (source.liked || key !in sources)) sources[key] = source
+        // Stories arrive oldest first: name the latest one, but prefer a like.
+        if (source != null && weight > 0 && (source.liked || sources[key]?.liked != true)) sources[key] = source
     }
     fun source(key: String) = sources[key]
     // Diminishing returns keep prolific sources from dominating.
@@ -65,13 +79,80 @@ private class Signals {
     }
 }
 
+private fun Story.interest() = when {
+    // Reading it after all takes that back.
+    dismissed && (reactedAt == 0L || openedAt <= reactedAt) -> -3.0
+    dismissed -> 1.0
+    liked -> 6.0
+    saved -> 2.0
+    openedAt > 0 -> 1.0
+    else -> 0.0
+}
+
+// Likes and saves from before 1.3 have no time of their own.
+private fun Story.reacted() = when {
+    interest() == 1.0 || reactedAt == 0L -> openedAt
+    else -> reactedAt
+}
+
+/** What the reader makes of each kind of story, learned in the order they reacted. */
+private class Tastes(stories: List<Story>) {
+    // Words a feed repeats in story after story say nothing about one of them. Counting them
+    // against it would punish the feed.
+    private val refrains = stories.filter { it.interest() < 0 }.map { it.feedUrl }.toSet().let { turned ->
+        stories.filter { it.feedUrl in turned }.groupBy { it.feedUrl }.mapValues { (_, all) ->
+            val counts = all.asSequence().flatMap { it.terms() }.groupingBy { it }.eachCount()
+            counts.filterValues { all.size >= 5 && it > all.size * .3 }.keys
+        }
+    }
+    val subjects = Signals()
+    val words = Signals()
+
+    // Turning down "Congress debates AI" says little about AI if they like to read about AI.
+    fun blame(about: Map<String, Double>): Map<String, Double> {
+        // A clear favorite only: having opened one such story doesn't make it one.
+        val favorite = about.keys.maxByOrNull { subjects.interest(it) }?.takeIf { best ->
+            val runnerUp = about.keys.filter { it != best }.maxOfOrNull { subjects.interest(it) } ?: 0.0
+            subjects.interest(best) >= maxOf(3.0, 2 * runnerUp)
+        }
+        val shares = about.mapValues { (subject, strength) -> if (subject == favorite) strength * .5 else strength }
+        val total = shares.values.sum()
+        return shares.mapValues { it.value / total }
+    }
+
+    fun learn(story: Story, source: Evidence?) {
+        val weight = story.interest()
+        val about = subjects(story)
+        if (weight > 0) {
+            val total = about.values.sum()
+            for ((subject, strength) in about) subjects.add(subject, weight * strength / total, source)
+            for (term in story.terms()) words.add(term, weight, source)
+        } else {
+            for ((subject, share) in blame(about)) subjects.turnDown(subject, -weight * share)
+            // Without a recognized subject, its words are all there is to go on.
+            val dull = refrains[story.feedUrl].orEmpty()
+            for (term in story.terms().filterNot { it in dull }) if (about.isEmpty()) words.turnDown(term, -weight) else words.add(term, -.5)
+        }
+    }
+}
+
+/** The subjects that turning down [story] would count against most, for telling the reader. */
+fun turnedDown(story: Story, stories: List<Story>): List<String> {
+    val tastes = Tastes(stories)
+    stories.filter { it.interest() != 0.0 && it.id != story.id }.sortedBy { it.reacted() }.forEach { tastes.learn(it, null) }
+    val blame = tastes.blame(subjects(story))
+    val most = blame.values.maxOrNull() ?: return emptyList()
+    return blame.filter { it.value >= most * .8 }.keys.take(2)
+}
+
 private data class Ranked(val entry: Entry, val score: Double, val reason: String, val explore: Boolean)
 
 fun discover(stories: List<Story>, feeds: List<Feed>, now: Long): List<Pick> {
     val byUrl = feeds.associateBy { it.url }
     val topics = Signals()
     val publishers = Signals()
-    val words = Signals()
+    val tastes = Tastes(stories)
+    val words = tastes.words
     val seen = Seen()
     val pool = mutableListOf<Entry>()
     val subscriptionWords = mutableSetOf<String>()
@@ -90,22 +171,20 @@ fun discover(stories: List<Story>, feeds: List<Feed>, now: Long): List<Pick> {
         }
     }
 
-    for (s in stories) {
+    // Order matters: what the reader does after turning a subject down can bring it back.
+    for (s in stories.sortedBy { it.reacted() }) {
         val feed = byUrl[s.feedUrl]
         val e = Entry(s, feed, feed?.topic.orEmpty().trim().lowercase())
-        val weight = when {
-            s.dismissed -> -3.0
-            s.liked -> 6.0
-            s.saved -> 2.0
-            s.openedAt > 0 -> 1.0
-            else -> 0.0
-        }
+        val weight = s.interest()
         if (weight != 0.0) {
             val source = feed?.name?.takeIf { it.isNotBlank() && (s.liked || s.openedAt > 0) }
                 ?.let { Evidence(it.take(32), s.liked) }
-            publishers.add(s.feedUrl, weight, source)
-            topics.add(e.topic, weight, source)
-            for (term in s.terms()) words.add(term, weight, source)
+            // Turning a story down is about its subject. It never counts against its feed or that feed's topic.
+            if (weight > 0) {
+                publishers.add(s.feedUrl, weight, source)
+                topics.add(e.topic, weight, source)
+            }
+            tastes.learn(s, source)
         }
         // Orphaned history still teaches us, but don't surface a removed source.
         if (weight != 0.0 || s.readAt > 0 || feed?.followed != false) seen.add(e) else pool.add(e)
@@ -118,10 +197,21 @@ fun discover(stories: List<Story>, feeds: List<Feed>, now: Long): List<Pick> {
             else 2.5 / (1 + ageDays.coerceAtLeast(0.0) / 3)
         val topic = topics[e.topic]
         val publisher = publishers[s.feedUrl]
+        val about = subjects(s)
+        val strengths = about.values.sum()
+        val liking = about.entries.sumOf { (subject, strength) ->
+            tastes.subjects[subject].coerceAtLeast(0.0) * strength / strengths
+        }
+        // The full strength counts here: a political story about AI is still a political story.
+        val aversion = about.entries.sumOf { (subject, strength) ->
+            tastes.subjects.aversion(subject) * strength
+        }
         val matches = s.terms().map { it to words[it] }.filter { it.second != 0.0 }
             .sortedByDescending { kotlin.math.abs(it.second) }.take(4).toList()
         // Discount extra matches rather than clipping strong and weak signals to the same score.
+        // Familiar names shouldn't carry a story back in on a subject the reader has turned down.
         val overlap = matches.mapIndexed { i, match -> match.second / (i + 1) }.sum()
+            .let { if (it > 0 && aversion > 0) it * .35 else it }
         val related = matches.filter { it.second > 0 && overlap > 0 }.mapNotNull { words.source(it.first) }
         val liked = (related + listOfNotNull(
             publishers.source(s.feedUrl)?.takeIf { publisher > 0 },
@@ -138,8 +228,8 @@ fun discover(stories: List<Story>, feeds: List<Feed>, now: Long): List<Pick> {
             else -> "Something to try"
         }
         val impression = if (s.seenAt > 0 && now - s.seenAt < 86_400_000) 30.0 else 0.0
-        Ranked(e, freshness + 1.6 * topic + publisher + 1.8 * overlap - impression, reason,
-            topic == 0.0 && publisher == 0.0 && overlap >= 0)
+        Ranked(e, freshness + 1.6 * topic + publisher + 1.8 * overlap + 1.2 * liking - aversion - impression, reason,
+            topic == 0.0 && publisher == 0.0 && overlap >= 0 && aversion == 0.0)
     }.sortedByDescending { it.score }
 
     // Only compare the best remaining article per feed on each turn.

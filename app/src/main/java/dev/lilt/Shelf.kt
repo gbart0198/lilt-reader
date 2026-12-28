@@ -17,6 +17,8 @@ enum class Section(val glyph: String) {
     Inbox("book-open"), Discover("compass"), Saved("bookmark"), Feeds("rss")
 }
 
+class Dismissal(val before: Story, val subjects: List<String>)
+
 class Shelf(app: Application) : AndroidViewModel(app) {
     private val archive = Archive(app)
     private val prefs = app.getSharedPreferences("shelf", 0)
@@ -241,7 +243,6 @@ class Shelf(app: Application) : AndroidViewModel(app) {
     }
 
     private fun rerank(through: String? = null) {
-        val keep = picks.indexOfFirst { it.story.id == through }
         val corpus = stories
         val inputs = feeds.filter { f -> f.followed || catalog.any { it.url == f.url } }
         rankJob?.cancel()
@@ -249,7 +250,9 @@ class Shelf(app: Application) : AndroidViewModel(app) {
             val ranked = withContext(Dispatchers.Default) {
                 discover(corpus, inputs, System.currentTimeMillis())
             }
-            // New arrivals should not move the card under a reader’s finger.
+            // New arrivals should not move the card under a reader’s finger, even if they swiped on meanwhile.
+            val keep = if (through == null) -1
+                else picks.indexOfLast { it.story.id == through || it.story.id == currentPick }
             picks = when {
                 keep >= 0 -> (picks.take(keep + 1) + ranked).distinctBy { it.story.id }.take(100)
                 curating && picks.isNotEmpty() -> (picks + ranked).distinctBy { it.story.id }.take(100)
@@ -268,21 +271,39 @@ class Shelf(app: Application) : AndroidViewModel(app) {
 
     fun save(s: Story) {
         val current = byId[s.id] ?: return
-        change(listOf(current.copy(saved = !current.saved)))
+        change(listOf(if (current.saved) current.copy(saved = false)
+            else current.copy(saved = true, dismissed = false, reactedAt = System.currentTimeMillis())))
         if (section == Section.Discover) rerank(s.id)
     }
 
     fun like(s: Story) {
         val current = byId[s.id] ?: return
-        change(listOf(current.copy(liked = !current.liked, dismissed = false)))
+        change(listOf(if (current.liked) current.copy(liked = false)
+            else current.copy(liked = true, dismissed = false, reactedAt = System.currentTimeMillis())))
         if (section == Section.Discover) rerank(s.id)
     }
 
-    fun dismiss(s: Story) {
-        change(listOf(s.copy(dismissed = true, liked = false)))
-        val index = picks.indexOfFirst { it.story.id == s.id }
-        picks = picks.filterNot { it.story.id == s.id }
-        rerank(picks.getOrNull(index)?.story?.id)
+    /** Returns once the cards after this one reflect the choice. The card itself stays until the deck is dealt again. */
+    suspend fun notInterested(s: Story): Dismissal? {
+        val before = byId[s.id]?.takeUnless { it.dismissed } ?: return null
+        val corpus = stories
+        change(listOf(before.copy(dismissed = true, liked = false, reactedAt = System.currentTimeMillis())))
+        rerank(s.id)
+        val about = withContext(Dispatchers.Default) { turnedDown(before, corpus) }
+        rankJob?.join()
+        return Dismissal(before, about).also { dismissals[before.id] = it }
+    }
+
+    // Kept while the app runs, so the button on a card you swipe back to can take it back.
+    private val dismissals = mutableMapOf<String, Dismissal>()
+
+    fun undo(s: Story) = undo(dismissals[s.id] ?: Dismissal(s.copy(reactedAt = 0), emptyList()))
+
+    fun undo(d: Dismissal) {
+        val current = byId[d.before.id] ?: return
+        if (!current.dismissed) return
+        change(listOf(current.copy(dismissed = false, liked = d.before.liked, reactedAt = d.before.reactedAt)))
+        rerank(d.before.id)
     }
 
     fun mark(list: List<Story>, read: Boolean) {

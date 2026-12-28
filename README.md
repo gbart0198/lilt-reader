@@ -12,7 +12,7 @@ A native RSS and Atom reader for Android 8.0 and up. Kotlin, Jetpack Compose and
 - **Feeds** lets you follow a catalog source or add a public HTTPS RSS/Atom URL. You can also paste a website with a feed auto-discovery link. Tap a followed publication to read its stories.
 - **Reader** marks a story read on open. Adjust type size, spacing, typeface and paper from the type button. The app remembers your place and caches feed text, including any longer version successfully fetched. Tap a photograph to open it and pinch to zoom.
 - **Saved** separates bookmarks, likes and history. Bookmarking keeps a story for later. A heart tells Discover what you want to see more of. Marking unread doesn't erase your history.
-- **Discover → For you** is a vertical deck of stories from publications outside your subscriptions. Swipe up, follow the source, tap to read or use the crossed-out eye to hide a story. Tap *For you* to see how ranking works.
+- **Discover → For you** is a vertical deck of stories from publications outside your subscriptions. Swipe up, follow the source, tap to read, or tap **Not interested** for fewer stories on that subject. Tap *For you* to see how ranking works.
 - **Discover → Social** finds X and Reddit links in the feeds you follow, including links in the article snippets supplied over RSS. It groups mentions by post ID and puts the posts covered by the most feeds first. Read the feed’s coverage, see all the related stories or open the original post externally. This is **not** a global trends list: it works offline from the current feed archive, doesn’t contact either platform to find posts, and won’t resolve opaque short links. Direct X and Reddit sites and feeds are external only.
 - **Hacker News** stories with a thread link have a *Read HN discussion* button. One request to [HN Search](https://hn.algolia.com/api) on tap retrieves a snapshot of the conversation (up to 120 replies displayed). Threads stay in memory for the session. Tap a comment or its heading to fold it and its replies. The visible lines fold in place over 450 ms: if you’re halfway down a comment, its heading slides in without scrolling back to the first line. Long-press the text to select it. The count includes the folded comment itself. Tap again to unfold; nested folds are preserved while you read that story. The ↗ button opens the individual comment on HN.
 
@@ -20,7 +20,9 @@ A native RSS and Atom reader for Android 8.0 and up. Kotlin, Jetpack Compose and
 
 [Discovery.kt](app/src/main/java/dev/lilt/Discovery.kt) ranks recent entries from a small built-in [catalog](app/src/main/java/dev/lilt/Catalog.kt). This is not a web search or a model trained on other readers.
 
-A like contributes **6** units of interest, a bookmark **2** and an open **1**. Only the strongest signal on a story counts; hiding overrides it with **−3**. Bulk marking changes unread state, not interests. Subscriptions contribute topic preferences. Custom feeds also lend words from recent headlines. Topic, publisher and keyword evidence has diminishing returns, so liking something is deliberately stronger than opening it, not a guarantee of six times as many recommendations. Ranking includes freshness, novelty, duplicate suppression, and a penalty for recently seen cards. It mixes sources rather than showing one publisher in a run.
+A like contributes **6** units of interest, a bookmark **2** and an open **1**. Only the strongest signal on a story counts. Bulk marking changes unread state, not interests. Subscriptions contribute topic preferences. Custom feeds also lend words from recent headlines. Topic, publisher and keyword evidence has diminishing returns, so liking something is deliberately stronger than opening it, not a guarantee of six times as many recommendations. Ranking includes freshness, novelty, duplicate suppression, and a penalty for recently seen cards. It mixes sources rather than showing one publisher in a run.
+
+**Not interested** is about the kind of story, never the feed. [Subjects.kt](app/src/main/java/dev/lilt/Subjects.kt) works out what a story covers (politics, space, food and about thirty more) from its headline, summary, the publisher’s own categories and the section in its address. Turning down a political story makes political stories rarer from every source, more so with each press. It doesn’t count against the publisher or its topic, so its other stories stay where they were. If a story covers two subjects and you usually enjoy one, the other takes most of the blame. Reactions are weighed in order: liking, saving or opening stories on that subject afterwards brings it back. A message names the subject it learned and offers *Undo*. The word lists are English; elsewhere, or when no subject stands out, Lilt goes by the words the stories share.
 
 ## Privacy and limits
 
@@ -39,7 +41,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 `./gradlew assembleRelease` builds a minified unsigned APK. Sign your own builds with your own Android signing key. The published app ID is `io.github.gbart0198.lilt`; Android only permits in-place updates from the same signer. No signing material is part of this repository.
 
-Tests cover feed parsing and discovery, HTML cleanup and article extraction, URL handling, and ranking (including likes versus opens, bulk marking and custom subscriptions).
+Tests cover feed parsing and discovery, HTML cleanup and article extraction, URL handling, and ranking (including likes versus opens, bulk marking, custom subscriptions, and subjects you turned down).
 
 ## Credits
 
