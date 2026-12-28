@@ -65,8 +65,10 @@ fun Reader(
     ReaderBars(reading.paper)
     var options by remember { mutableStateOf(false) }
     var conversation by rememberSaveable { mutableStateOf(false) }
-    if (conversation && threadId != null) {
-        ThreadSheet(threadId, reading, palette.page, palette.ink, palette.accent, loadDiscussion) { conversation = false }
+    if (threadId != null) {
+        ThreadSheet(threadId, conversation, reading, palette.page, palette.ink, palette.accent, loadDiscussion) {
+            conversation = false
+        }
     }
     var more by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }

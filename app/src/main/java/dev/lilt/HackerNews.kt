@@ -21,8 +21,22 @@ fun discussionId(link: String, feedHtml: String): String? {
 
 fun itemUrl(id: String) = "https://news.ycombinator.com/item?id=$id"
 
-data class Reply(val id: String, val author: String, val text: String, val depth: Int, val time: Long)
-data class Discussion(val replies: List<Reply>, val limited: Boolean)
+data class Reply(
+    val id: String, val author: String, val text: String, val depth: Int, val time: Long,
+    val descendants: Int = 0
+)
+
+data class Discussion(val replies: List<Reply>, val limited: Boolean) {
+    // Keep preorder and skip whole spans, without losing folds inside a folded branch.
+    fun visible(folded: Set<String>, start: Int = 0, end: Int = replies.size): List<Reply> = buildList {
+        var i = start
+        while (i < end) {
+            val reply = replies[i++]
+            add(reply)
+            if (reply.id in folded) i += reply.descendants
+        }
+    }
+}
 
 // Algolia's item endpoint includes the nested conversation in one response. Never request
 // children individually or run any of the user-supplied HTML. Keep the sheet bounded.
@@ -47,6 +61,7 @@ fun parseDiscussion(payload: String, expected: String): Discussion {
             val child = children.optJSONObject(i) ?: continue
             val id = child.optString("id")
             if (!itemNumber.matches(id) || !seen.add(id)) continue
+            val start = replies.size
             if (!child.isNull("text") && !child.isNull("author") &&
                 !child.optBoolean("deleted") && !child.optBoolean("dead")) {
                 val body = Jsoup.parseBodyFragment(child.optString("text").take(32_000)).body()
@@ -66,7 +81,13 @@ fun parseDiscussion(payload: String, expected: String): Discussion {
                     remaining -= visible.length
                 }
             }
+            // Depth can jump over deleted comments. Count the actual visible subtree,
+            // not all subsequent rows with greater depth (which can include cousins).
+            val shown = replies.size > start
             walk(child, level + 1)
+            if (shown && replies.size > start + 1) {
+                replies[start] = replies[start].copy(descendants = replies.size - start - 1)
+            }
         }
     }
     walk(root, 0)
