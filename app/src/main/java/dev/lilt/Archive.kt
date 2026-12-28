@@ -155,10 +155,12 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
     fun cache(url: String, stories: List<Story>, keep: Int = 80, deck: Collection<String> = emptyList()) {
         val now = System.currentTimeMillis()
         writableDatabase.transaction {
-            // An index page rarely dates its stories. One that wasn't there last time is new.
-            val since = if (isPage(url) && compileStatement("SELECT COUNT(*) FROM stories WHERE feed=?")
-                    .use { it.bindString(1, url); it.simpleQueryForLong() } > 0) now else 0L
-            for (s in stories) {
+            // An index page rarely dates its stories. One listed above those we had is new.
+            val known = if (!isPage(url)) emptySet() else rawQuery("SELECT id FROM stories WHERE feed=?", arrayOf(url)).use {
+                buildSet { while (it.moveToNext()) add(it.getString(0)) }
+            }
+            val news = stories.indexOfFirst { it.id in known }
+            for ((i, s) in stories.withIndex()) {
                 val record = ContentValues().apply {
                     put("id", s.id)
                     put("feed", url)
@@ -168,7 +170,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
                     put("image", s.image)
                     put("author", s.author)
                     put("tags", s.tags)
-                    put("published", s.published.takeIf { it in 1..(now + 86_400_000) } ?: since)
+                    put("published", s.published.takeIf { it in 1..(now + 86_400_000) } ?: if (i < news) now else 0L)
                     put("fetched", now)
                     put("html", s.html)
                 }
@@ -176,7 +178,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
                     // Syndication metadata may change. Never replace local flags or full-text copies.
                     record.remove("html")
                     if (s.published == 0L) record.remove("published")
-                    if (isPage(url) && s.image == null) record.remove("image")
+                    if (s.image == null) record.remove("image")
                     update("stories", record, "id=?", arrayOf(s.id))
                     execSQL("""UPDATE stories SET html=CASE WHEN expanded=0 THEN ? ELSE html END,
                         feedCopy=CASE WHEN expanded=1 THEN ? ELSE NULL END WHERE id=?""",

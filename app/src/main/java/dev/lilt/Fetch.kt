@@ -150,6 +150,8 @@ fun manualRead(url: String) = fetch(url, true)
 fun revisit(known: Scout): Pair<Parsed, Page> {
     if (isPage(known.url)) checkRobots(known.url)
     val page = fetch(known.url, known = known)
+    // The list may have moved somewhere with other rules.
+    if (isPage(known.url) && page.url != normalize(known.url)) checkRobots(page.url)
     return read(page.text, known.url) to page.copy(text = "")
 }
 

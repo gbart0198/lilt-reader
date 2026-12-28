@@ -2,6 +2,7 @@ package dev.lilt
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -82,11 +84,29 @@ private fun Run.styled(node: Element) = when (node.normalName()) {
 // Pages also use tables for layout and for numbering code. Those read better as ordinary text.
 private fun grid(table: Element): Block? {
     if (table.selectFirst("pre,table table,h1,h2,h3") != null) return null
-    val rows = table.select("tr").take(80).map { row ->
-        row.children().filter { it.normalName() == "td" || it.normalName() == "th" }.take(12).flatMap { cell ->
-            listOf(cell(cell)) + List((cell.attr("colspan").toIntOrNull() ?: 1).coerceIn(1, 12) - 1) { emptyList() }
+    val all = table.select("tr")
+    val held = mutableMapOf<Int, Int>() // Columns still covered by a taller cell above, and for how many rows.
+    val rows = all.take(200).map { row ->
+        val line = mutableListOf<List<Run>>()
+        fun skipHeld() {
+            while ((held[line.size] ?: 0) > 0) {
+                held[line.size] = held.getValue(line.size) - 1
+                line += emptyList<Run>()
+            }
         }
-    }.filter { row -> row.any { it.isNotEmpty() } }
+        for (cell in row.children()) if ((cell.normalName() == "td" || cell.normalName() == "th") && line.size < 24) {
+            skipHeld()
+            val down = (cell.attr("rowspan").toIntOrNull() ?: 1).coerceIn(1, 200) - 1
+            repeat((cell.attr("colspan").toIntOrNull() ?: 1).coerceIn(1, 24)) { i ->
+                if (down > 0) held[line.size] = down
+                line += if (i == 0) cell(cell) else emptyList()
+            }
+        }
+        skipHeld()
+        line.toList()
+    }.filter { row -> row.any { it.isNotEmpty() } }.let {
+        if (all.size > 200) it.plusElement(listOf(listOf(Run("${all.size - 200} more rows in the original", italic = true)))) else it
+    }
     val columns = rows.maxOfOrNull { it.size } ?: 0
     if (rows.size < 2 || columns < 2 || table.select("img").size > 2) return null
     val first = table.selectFirst("tr")
@@ -332,7 +352,7 @@ private fun Embed(url: String, title: String, ink: Color, accent: Color, onPage:
     val chart = known?.second == true
     var open by remember(url) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.copy(alpha = .055f))) {
-        if (open) EmbeddedPage(url)
+        if (open) EmbeddedPage(url) { open = false }
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
                 if (chart && !open) open = true else if (known == null) onPage(url) else openLink(context, url)
             }
@@ -347,6 +367,14 @@ private fun Embed(url: String, title: String, ink: Color, accent: Color, onPage:
     }
 }
 
+@Composable
+private fun PauseWithApp(view: WebView?) {
+    LifecycleResumeEffect(view) {
+        view?.onResume()
+        onPauseOrDispose { view?.onPause() }
+    }
+}
+
 /** The page as its publisher made it, for what a reading view can't show. Only opened by a tap. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -354,18 +382,20 @@ internal fun PublishedPage(url: String, page: Color, ink: Color, onClose: () -> 
     val context = LocalContext.current
     var loading by remember { mutableStateOf(true) }
     var view by remember { mutableStateOf<WebView?>(null) }
+    var host by remember { mutableStateOf(android.net.Uri.parse(url).host.orEmpty()) }
+    PauseWithApp(view)
     Dialog({ view?.takeIf { it.canGoBack() }?.goBack() ?: onClose() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
         Column(Modifier.fillMaxSize().background(page).systemBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 Round("x", "Close page", ink, click = onClose)
-                Text(remember(url) { android.net.Uri.parse(url).host.orEmpty().removePrefix("www.") }, Modifier.weight(1f).padding(horizontal = 6.dp),
+                Text(host.removePrefix("www."), Modifier.weight(1f).padding(horizontal = 6.dp),
                     color = ink, fontFamily = Sans, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
                 if (loading) CircularProgressIndicator(Modifier.padding(12.dp).size(18.dp), color = ink, strokeWidth = 2.dp)
                 Round("external-link", "Open in browser", ink) { openLink(context, url) }
             }
-            AndroidView(factory = { host ->
-                WebView(host).apply {
+            AndroidView(factory = { owner ->
+                WebView(owner).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.allowFileAccess = false
@@ -374,7 +404,15 @@ internal fun PublishedPage(url: String, page: Color, ink: Color, onClose: () -> 
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                             request.isForMainFrame && request.url.scheme != "https"
+                        override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                            host = android.net.Uri.parse(url).host.orEmpty()
+                        }
                         override fun onPageFinished(view: WebView, url: String) { loading = false }
+                        // The page ran out of memory. Close it instead of the app.
+                        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                            onClose()
+                            return true
+                        }
                     }
                     view = this
                     loadUrl(url)
@@ -387,7 +425,9 @@ internal fun PublishedPage(url: String, page: Color, ink: Color, onClose: () -> 
 // A chart service we know, after a tap, kept away from files and third-party cookies.
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun EmbeddedPage(url: String) {
+private fun EmbeddedPage(url: String, onGone: () -> Unit) {
+    var shown by remember { mutableStateOf<WebView?>(null) }
+    PauseWithApp(shown)
     AndroidView(factory = { context ->
         WebView(context).apply {
             settings.javaScriptEnabled = true
@@ -404,7 +444,12 @@ private fun EmbeddedPage(url: String) {
                     // Follow the service's own redirects and nothing else.
                     return request.hasGesture() || embedName(request.url.toString())?.second != true
                 }
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    onGone()
+                    return true
+                }
             }
+            shown = this
             loadUrl(url)
         }
     }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxWidth().height(430.dp).background(Color.White))

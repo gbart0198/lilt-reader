@@ -91,6 +91,8 @@ class Shelf(app: Application) : AndroidViewModel(app) {
     private var lastCuration = 0L
     private var lastAttempt = 0L
     private var rankJob: Job? = null
+    // Being ranked, so soon on the deck. Must not be pruned meanwhile.
+    @Volatile private var drawn: List<String> = emptyList()
 
     init {
         viewModelScope.launch {
@@ -164,7 +166,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
             withContext(disk) {
                 if (followed) archive.cache(feed.url, parsed.stories)
                 else archive.cache(feed.url, parsed.stories.sortedByDescending { it.published }.take(12), 12,
-                    picks.map { it.story.id })
+                    picks.map { it.story.id } + drawn)
             }
             note(feed.url) { it.checked(System.currentTimeMillis(), parsed.stories, page.etag, page.modified) }
             if (showNow || followed) reload()
@@ -321,10 +323,10 @@ class Shelf(app: Application) : AndroidViewModel(app) {
                 }
             }
             reload()
-            // When nobody answers, it's us. Otherwise a silent site is a broken one.
+            // When few answer, it's us. Otherwise a silent site is a broken one.
             if (silent.size < pool.size || pool.isEmpty()) {
                 val now = System.currentTimeMillis()
-                for (feed in silent) note(feed.url) { it.failed(now) }
+                if (silent.size * 3 < pool.size) for (feed in silent) note(feed.url) { it.failed(now) }
                 lastCuration = now
             }
             curating = false
@@ -346,7 +348,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
                 val profile = Profile(corpus, known, withContext(disk) { archive.samples(turned) })
                 val urls = shortlist(profile, pool, notes).map { it.url }
                 val ids = corpus.mapTo(HashSet()) { it.id }
-                val fresh = withContext(disk) { archive.candidates(urls, now) }.filter { it.id !in ids }
+                val fresh = withContext(disk) { archive.candidates(urls, now).also { found -> drawn = found.map { it.id } } }.filter { it.id !in ids }
                 // Untouched cards of the current deck are in the corpus, seen or not.
                 rank(profile, corpus.filterNot { it.seenAt > now - 3 * 86_400_000L && it.untouched() } + fresh,
                     inputs, now, ignored(notes, profile))
@@ -445,10 +447,13 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         change(listOf(story.copy(progress = amount)))
     }
 
+    private var expansion: Job? = null
+
     fun expand(s: Story) {
-        if (fetchingText != null) return
+        if (fetchingText == s.id) return
+        expansion?.cancel()
         fetchingText = s.id
-        viewModelScope.launch {
+        expansion = viewModelScope.launch {
             try {
                 val found = withContext(Dispatchers.IO) {
                     val request = { fetchArticle(s.link) }
@@ -476,7 +481,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
                 if (article?.id == s.id) tell(if (e is ReadDeclined) e.message.orEmpty()
                     else "Couldn’t fetch the article. Try Open original.")
             } finally {
-                fetchingText = null
+                if (fetchingText == s.id) fetchingText = null
             }
         }
     }

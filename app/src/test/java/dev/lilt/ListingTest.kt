@@ -94,6 +94,19 @@ class ListingTest {
         assertTrue("Growth" in text)
     }
 
+    @Test fun leavesEmojiAloneAndRefusesForgedMarks() {
+        val parts = article("""<p>We shipped it <span role="img" aria-label="rocket">🚀</span> today</p>
+            <p><a href="https://evil.example" data-embed="Sign in again">here</a></p><img src="data:image/svg+xml;base64,AAAA">""")
+        assertTrue(parts.none { it.embed.isNotEmpty() || it.image.isNotEmpty() })
+        assertTrue(parts.any { part -> part.runs.joinToString("") { it.text } == "We shipped it 🚀 today" })
+    }
+
+    @Test fun tallCellsKeepTheirColumn() {
+        val table = article("<table><tr><th>A</th><th>B</th></tr><tr><td rowspan='2'>x</td><td>1</td></tr><tr><td>2</td></tr></table>")
+            .single { it.table.isNotEmpty() }.table
+        assertEquals(listOf("A|B", "x|1", "|2"), table.map { row -> row.joinToString("|") { cell -> cell.joinToString("") { it.text } } })
+    }
+
     @Test fun findsLazyPictures() {
         val parts = article("""<img src="data:image/gif;base64,R0" data-src="/real.jpg">
             <picture><source srcset="/s.webp 400w, /m.webp 1200w, /l.webp 4000w"><img src="/placeholder.gif"></picture>

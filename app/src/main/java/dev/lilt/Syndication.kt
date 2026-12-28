@@ -15,7 +15,9 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private const val BODY_LIMIT = 300_000
+// A row holds two copies of a body and must fit in one 2 MB read.
+private const val BODY_LIMIT = 220_000
+private const val DRAWING_LIMIT = 300_000
 private val tracker = Regex("""(?i)(?:^|[./_?&=-])(?:pixel|beacon|track(?:er|ing)?|1x1|spacer|feedflare|analytics|doubleclick|feedsportal)(?:$|[./_?&=-])""")
 private val imageFile = Regex("""(?i)\.(?:jpe?g|png|webp|avif|gif)(?:[?#]|$)""")
 internal const val DRAWING = "data:image/svg+xml;base64,"
@@ -23,7 +25,7 @@ private val semantic = Cleaner(Safelist.none().addTags(
     "p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li",
     "strong", "b", "i", "em", "pre", "code", "br", "img", "a", "figure", "figcaption", "hr", "sub", "sup", "del", "s", "mark",
     "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "dl", "dt", "dd"
-).addAttributes("a", "href", "data-embed").addAttributes("th", "colspan").addAttributes("td", "colspan").addAttributes("img", "src", "alt").preserveRelativeLinks(true))
+).addAttributes("a", "href", "data-embed").addAttributes("th", "colspan", "rowspan").addAttributes("td", "colspan", "rowspan").addAttributes("img", "src", "alt").preserveRelativeLinks(true))
 
 internal fun secure(raw: String, base: String): String? {
     val value = raw.trim()
@@ -77,6 +79,12 @@ internal fun embedName(url: String): Pair<String, Boolean>? {
 
 private fun figureLink(target: String, label: String) = Element("p").appendChild(Element("a").attr("href", target).attr("data-embed", label))
 
+/** Our own marks for embeds and drawings mean something in the reader. A publisher can't supply them. */
+private fun dropForgeries(root: Element) {
+    root.select("a[data-embed]").removeAttr("data-embed")
+    root.select("img[src^=data:]").removeAttr("src")
+}
+
 /** Turns drawings and embeds into something that survives cleaning. Runs before scripts and hidden parts are dropped. */
 private fun keepFigures(root: Element, base: String) {
     for (box in root.select("noscript")) {
@@ -104,7 +112,8 @@ private fun keepFigures(root: Element, base: String) {
     for (svg in root.select("svg")) {
         if (svg.parents().any { it.tagName() == "svg" }) continue
         val picture = drawing(svg)
-        if (picture == null) svg.remove()
+        if (picture == "") svg.replaceWith(figureLink(base, svg.attr("aria-label").ifBlank { svg.selectFirst("title")?.text().orEmpty() }.ifBlank { "Chart" }.take(120)))
+        else if (picture == null) svg.remove()
         else svg.replaceWith(Element("img").attr("src", picture)
             .attr("alt", (svg.selectFirst("title")?.text() ?: svg.attr("aria-label")).take(200)))
     }
@@ -116,7 +125,9 @@ private fun keepFigures(root: Element, base: String) {
         if (box.tagName() == "img" || box.parent() == null || box.parents().any { it.tagName() == "pre" || it.tagName() == "a" }) continue
         if (box.selectFirst("img,picture,table,pre,blockquote,video,audio,a[data-embed]") != null) continue
         val pieces = box.getAllElements().filter { it.ownText().isNotBlank() && it.closest("figcaption") == null }.map { it.ownText().length }
-        val chart = box.attr("role") == "img" || box.selectFirst("[role=img]") != null || (pieces.size >= 6 && pieces.average() < 14)
+        // Emoji and icons are often marked as images too. A chart has several labels, or a sentence to describe it.
+        val described = (sequenceOf(box) + box.select("[role=img]").asSequence()).any { it.attr("role") == "img" && it.isBlock && it.attr("aria-label").count { c -> c == ' ' } >= 2 }
+        val chart = described || (pieces.size >= 6 && pieces.average() < 14)
         if (!chart) continue
         val caption = box.selectFirst("figcaption")
         val label = (sequenceOf(box) + box.select("[role=img]").asSequence()).map { it.attr("aria-label") }.firstOrNull { it.isNotBlank() }
@@ -126,12 +137,16 @@ private fun keepFigures(root: Element, base: String) {
     }
 }
 
-/** An inline chart as a picture. Icons and anything active are left out. */
+/** An inline chart as a picture, null for icons, or empty if only the page's own style sheet can draw it. */
 private fun drawing(svg: Element): String? {
     val box = svg.attr("viewBox").ifBlank { svg.attr("viewbox") }.trim().split(Regex("[\\s,]+")).mapNotNull { it.toDoubleOrNull() }
     val width = box.getOrNull(2) ?: svg.attr("width").removeSuffix("px").toDoubleOrNull() ?: return null
     val height = box.getOrNull(3) ?: svg.attr("height").removeSuffix("px").toDoubleOrNull() ?: return null
     if (width < 150 || height < 60 || svg.select("path,rect,circle,line,polyline,polygon,text,ellipse").size < 4) return null
+    val shapes = svg.select("path,rect,circle,polyline,polygon,ellipse")
+    fun painted(shape: Element) = (listOf(shape) + shape.parents().takeWhile { it != svg.parent() }).any {
+        it.hasAttr("fill") || it.hasAttr("stroke") || "fill" in it.attr("style") || "stroke" in it.attr("style") }
+    if (svg.selectFirst("style") == null && shapes.count { it.hasAttr("class") && !painted(it) } * 3 > shapes.size) return ""
     val copy = svg.clone()
     copy.select("script,foreignObject,foreignobject,iframe,image,use[href^=http],animate,set").remove()
     for (node in copy.getAllElements()) for (attribute in node.attributes().toList())
@@ -148,15 +163,18 @@ private fun drawing(svg: Element): String? {
         { it.groupValues[1] + mapOf("lineargradient" to "linearGradient", "radialgradient" to "radialGradient",
             "clippath" to "clipPath", "textpath" to "textPath").getValue(it.groupValues[2].lowercase()) }
         .replace("currentColor", "#3b3340", true)
-    if (xml.length > 90_000) return null
+    if (xml.length > 90_000) return ""
     return "data:image/svg+xml;base64," + java.util.Base64.getEncoder().encodeToString(xml.toByteArray())
 }
 
 private data class Body(val html: String, val text: String, val image: String?)
 
-private fun clean(source: String, base: String): Body {
+private fun clean(source: String, base: String, prepared: Boolean = false): Body {
     val doc = Jsoup.parseBodyFragment(source, base)
-    keepFigures(doc.body(), base)
+    if (!prepared) {
+        dropForgeries(doc.body())
+        keepFigures(doc.body(), base)
+    }
     doc.select(".gutter,.lineno,.linenos,.line-numbers-rows,.line-number,button").remove()
     doc.select("script,style,noscript,iframe,object,svg,math,template,form,nav,footer,[hidden]").remove()
     // A publisher’s teaser often ends with navigation links duplicated by reader controls.
@@ -187,11 +205,17 @@ private fun clean(source: String, base: String): Body {
     val safe = semantic.clean(doc)
     safe.outputSettings().prettyPrint(false)
     val body = safe.body()
+    var ink = DRAWING_LIMIT
+    for (img in body.select("img[src^=data:]")) {
+        ink -= img.attr("src").length
+        if (ink < 0) img.replaceWith(figureLink(base, img.attr("alt").ifBlank { "Chart" }))
+    }
+    fun Element.weight() = outerHtml().length - select("img[src^=data:]").sumOf { it.attr("src").length }
     // Trim whole nodes rather than cutting through a serialized attribute.
-    if (body.html().length > BODY_LIMIT) {
+    if (body.weight() > BODY_LIMIT) {
         var remaining = BODY_LIMIT
         for (child in body.childNodes().toList()) {
-            remaining -= child.outerHtml().length
+            remaining -= (child as? Element)?.weight() ?: child.outerHtml().length
             if (remaining < 0) child.remove()
         }
     }
@@ -359,6 +383,7 @@ fun extractArticle(html: String, url: String): String? {
     val page = doc.body()
     if (page.getAllElements().size > 30_000) return null
     if (page.selectFirst("[data-paywall],.paywall,#paywall,body[hidden],body[aria-hidden=true]") != null) return null
+    dropForgeries(page)
     keepFigures(page, url)
     page.select(DISCARD).remove()
     // Many open pages carry a sign-in box somewhere. It only means a gate when there is little else to read.
@@ -416,6 +441,6 @@ fun extractArticle(html: String, url: String): String? {
     if (selected.any { it.tagName() == "html" || it.tagName() == "#root" }) return null
     val source = selected.joinToString("\n") { it.outerHtml() }
     if (source.length > 1_500_000) return null
-    val result = clean(source, url)
+    val result = clean(source, url, prepared = true)
     return result.html.takeIf { result.text.length >= 80 }
 }
