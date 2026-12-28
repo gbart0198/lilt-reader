@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -34,6 +35,7 @@ fun Feeds(vm: Shelf) {
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var topic by rememberSaveable { mutableStateOf("") }
+    var opened by remember { mutableStateOf<String?>(null) }
     val counts = remember(vm.inbox) { vm.inbox.filter { it.readAt == 0L }.groupingBy { it.feedUrl }.eachCount() }
     val candidates = vm.feeds.filter { it.name.contains(query, true) || it.topic.contains(query, true) }
     val current = candidates.filter { it.followed }
@@ -54,7 +56,10 @@ fun Feeds(vm: Shelf) {
             if (current.isNotEmpty()) {
                 item { Kicker("Following", Modifier.padding(start = 22.dp, top = 10.dp, bottom = 5.dp)) }
                 items(current, key = { it.url }) { f ->
-                    SourceRow(f, vm, counts[f.url] ?: 0, Modifier.animateItem())
+                    SourceRow(f, vm, counts[f.url] ?: 0, Modifier.animateItem()) {
+                        vm.filter = f.url
+                        vm.section = Section.Inbox
+                    }
                 }
             } else if (!searching) item {
                 Text("Follow a publication below or tap + to add a feed by address.",
@@ -63,6 +68,8 @@ fun Feeds(vm: Shelf) {
             item {
                 Text("Find a feed", Modifier.padding(start = 21.dp, top = 27.dp), fontFamily = Display,
                     fontSize = 29.sp, fontWeight = FontWeight.Medium, letterSpacing = (-.4).sp)
+                Text("For You draws on these without filling your inbox. It looks at a few at a time, mostly on what you enjoy.",
+                    Modifier.padding(start = 22.dp, end = 22.dp, top = 6.dp), color = muted, fontSize = 14.sp, lineHeight = 20.sp)
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     (listOf("") + topics).forEach { name ->
@@ -70,10 +77,32 @@ fun Feeds(vm: Shelf) {
                     }
                 }
             }
+            if (!searching && other.isNotEmpty()) item(key = "for-you") {
+                val on = other.count(vm::inForYou)
+                ForYouSwitch(if (topic == "") "All topics in For You" else "$topic in For You",
+                    if (on == other.size) "${other.size} feeds" else "$on of ${other.size} feeds", on > 0) {
+                    vm.offer(other, it)
+                }
+            }
             if (other.isEmpty()) item {
                 Text("No other feeds in this view.", Modifier.padding(22.dp), color = muted)
             }
-            items(other, key = { it.url }) { f -> SourceRow(f, vm, 0, Modifier.animateItem()) }
+            items(other, key = { it.url }) { f -> SourceRow(f, vm, 0, Modifier.animateItem()) { opened = f.url } }
+        }
+    }
+    vm.sources[opened]?.let { f ->
+        ModalBottomSheet(onDismissRequest = { opened = null }, containerColor = sheet) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = 22.dp)) {
+                    Text(f.name, fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 30.sp, lineHeight = 34.sp)
+                    Text(f.topic + "   ·   " + f.url.toHttpUrlOrNull()?.host.orEmpty().removePrefix("www."),
+                        Modifier.padding(top = 5.dp), color = muted, fontSize = 14.sp)
+                }
+                ForYouSwitch("Use in For You", "Its stories can turn up in Discover", vm.inForYou(f)) { vm.offer(listOf(f), it) }
+                Box(Modifier.padding(horizontal = 22.dp)) {
+                    Primary("Follow in my inbox", "plus") { vm.follow(f); opened = null }
+                }
+            }
         }
     }
     if (adding) ModalBottomSheet(onDismissRequest = { adding = false },
@@ -98,12 +127,33 @@ fun Feeds(vm: Shelf) {
                     adding = false
                 }
             }
+            TextButton({
+                keyboard?.hide()
+                vm.add(url, toInbox = false) {
+                    url = ""
+                    adding = false
+                }
+            }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !vm.adding && url.isNotBlank()) {
+                Text("Only use it in For You", fontFamily = Sans, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            }
         }
     }
 }
 
 @Composable
-private fun SourceRow(feed: Feed, vm: Shelf, count: Int, modifier: Modifier) {
+private fun ForYouSwitch(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = change)
+        .padding(horizontal = 22.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(detail, fontSize = 13.sp, color = muted)
+        }
+        Switch(on, null)
+    }
+}
+
+@Composable
+private fun SourceRow(feed: Feed, vm: Shelf, count: Int, modifier: Modifier, open: () -> Unit) {
     val busy = feed.url in vm.fetching
     val error = feed.followed && feed.url in vm.failed
     val line = when {
@@ -111,14 +161,10 @@ private fun SourceRow(feed: Feed, vm: Shelf, count: Int, modifier: Modifier) {
         error && socialHost(feed.url.toHttpUrlOrNull()?.host.orEmpty()) -> "External only · See Discover → Social"
         error -> "Refresh failed · Cached stories"
         feed.followed -> "${feed.topic}   ·   $count unread"
-        else -> feed.topic
+        vm.inForYou(feed) -> feed.topic
+        else -> "${feed.topic}   ·   Not in For You"
     }
-    Row(modifier.fillMaxWidth().clickable {
-        if (feed.followed) {
-            vm.filter = feed.url
-            vm.section = Section.Inbox
-        } else vm.follow(feed)
-    }.padding(horizontal = 21.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 21.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(50.dp).clip(RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
             Image(painterResource(illustration(feed.topic)), null, Modifier.matchParentSize(),
                 contentScale = ContentScale.Crop)

@@ -216,4 +216,17 @@ class DiscoveryTest {
         assertTrue("p1" !in picks)
         assertTrue(picks.first().startsWith("p"))
     }
+
+    @Test fun aSlowBlogStaysFreshLongerThanANewsFeed() {
+        val day = 86_400_000L
+        val blog = (1..3).map { story("s$it", "atl", "Essay $it").copy(published = now - it * 7 * day) }
+        val news = (1..3).map { story("n$it", "bbc", "Item $it").copy(published = now - 7 * day - it * 3_600_000) }
+        assertEquals("s1", discover(blog + news, outlets, now).first().story.id)
+    }
+
+    @Test fun feedsShownInVainSlipDown() {
+        val pair = listOf(story("a", "atl", "Penny"), story("b", "bbc", "Lantern"))
+        assertEquals("b", discover(pair, outlets, now, mapOf("atl" to 12)).first().story.id)
+        assertEquals("a", discover(pair, outlets, now, mapOf("bbc" to 12)).first().story.id)
+    }
 }

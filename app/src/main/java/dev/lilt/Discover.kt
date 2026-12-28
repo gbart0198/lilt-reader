@@ -69,6 +69,7 @@ fun Discover(vm: Shelf) {
         pager.requestScrollToPage(0)
         snapshotFlow { vm.picks.getOrNull(pager.settledPage)?.story?.id }.collect { id ->
             vm.currentPick = id
+            if (id != null) vm.extend(vm.picks.lastIndex - pager.settledPage)
         }
     }
     LaunchedEffect(vm.currentPick, social) {
@@ -152,31 +153,21 @@ fun Discover(vm: Shelf) {
                                 Glyph("arrow-right", dusk, 19.dp)
                             }
                             val glass = cream.copy(.13f)
+                            Round("eye-off", if (s.dismissed) "Undo not interested" else "Not interested",
+                                if (s.dismissed) coral else cream, glass) {
+                                if (s.dismissed) { vm.undo(s); dismissal = null } else turnDown(s)
+                            }
                             Heart(s.liked, cream, glass, coral) { vm.like(s) }
                             Round(if (s.saved) "bookmark-check" else "bookmark", if (s.saved) "Unsave" else "Save",
                                 if (s.saved) coral else cream, glass) { vm.save(s) }
                             Round("share-2", "Share", cream, glass) { share(context, s) }
                         }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween) {
-                            Row(Modifier.clip(CircleShape)
-                                .background(if (s.dismissed) coral.copy(.2f) else Color.Transparent)
-                                .border(1.dp, if (s.dismissed) coral else cream.copy(.42f), CircleShape)
-                                .clickable(role = Role.Button, onClickLabel = if (s.dismissed) "Undo" else null) {
-                                    if (s.dismissed) { vm.undo(s); dismissal = null } else turnDown(s)
-                                }
-                                .semantics { selected = s.dismissed }
-                                .heightIn(min = 44.dp).padding(horizontal = 15.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Glyph("eye-off", if (s.dismissed) coral else cream, 17.dp)
-                                Text("Not interested", Modifier.padding(start = 8.dp), color = if (s.dismissed) coral else cream,
-                                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            }
-                            if (!short) Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (page < vm.picks.lastIndex) Glyph("chevron-up", cream.copy(.7f), 15.dp)
-                                Text(if (page == vm.picks.lastIndex) "End of this edition" else "  Swipe for more",
-                                    fontSize = 12.sp, color = cream.copy(.75f))
-                            }
+                        if (!short) Row(Modifier.align(Alignment.CenterHorizontally).height(25.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            if (page < vm.picks.lastIndex) Glyph("chevron-up", cream.copy(.7f), 15.dp)
+                            Text(if (page < vm.picks.lastIndex) "  Swipe up for more"
+                                else if (vm.curating) "Finding more…" else "End of this edition",
+                                fontSize = 12.sp, color = cream.copy(.75f))
                         }
                     }
                 }
@@ -247,7 +238,7 @@ fun Discover(vm: Shelf) {
     if (why) AlertDialog(onDismissRequest = { why = false }, containerColor = sheet,
         title = { Text(if (social) "Links from your feeds" else "How Discover works", fontFamily = Display) },
         text = {
-            Text(if (social) "Lilt finds links to X and Reddit posts in feeds you follow. Stories linking to the same post appear together, with posts mentioned by several feeds first.\n\nThe headlines and images are from your feeds. Lilt doesn’t poll either social network. Open a post to visit the original site." else "Swipe through stories from feeds you don’t follow yet. Tap the heart to get more like a story. A like counts six times as much as an open, and a bookmark counts twice.\n\nTap Not interested for fewer stories on the same subject, such as politics. The feed stays, with its other stories. Liking or reading that subject again brings it back.\n\nLilt ranks stories on this phone using your reading and the feeds you follow.",
+            Text(if (social) "Lilt finds links to X and Reddit posts in feeds you follow. Stories linking to the same post appear together, with posts mentioned by several feeds first.\n\nThe headlines and images are from your feeds. Lilt doesn’t poll either social network. Open a post to visit the original site." else "Swipe through stories from feeds you don’t follow yet. Lilt knows about ${catalog.size} and looks at a few at a time, mostly on subjects you enjoy. Choose which it may use in Feeds.\n\nTap the heart to get more like a story. A like counts six times as much as an open, and a bookmark counts twice.\n\nTap the crossed-out eye, Not interested, for fewer stories on the same subject, such as politics. The feed stays, with its other stories. Liking or reading that subject again brings it back.\n\nLilt ranks stories on this phone using your reading and the feeds you follow.",
                 fontFamily = Sans, fontSize = 16.sp, lineHeight = 23.sp)
         }, confirmButton = { TextButton({ why = false }) { Text("Got it") } })
 }

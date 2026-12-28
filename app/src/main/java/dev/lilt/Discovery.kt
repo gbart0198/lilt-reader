@@ -47,9 +47,9 @@ private class Seen {
     fun contains(e: Entry) = e.story.id in ids || e.url in links || e.headline in titles
 }
 
-private data class Evidence(val name: String, val liked: Boolean)
+internal data class Evidence(val name: String, val liked: Boolean)
 
-private class Signals {
+internal class Signals {
     private val weights = mutableMapOf<String, Double>()
     private val sources = mutableMapOf<String, Evidence>()
     fun turnDown(key: String, weight: Double) {
@@ -96,7 +96,7 @@ private fun Story.reacted() = when {
 }
 
 /** What the reader makes of each kind of story, learned in the order they reacted. */
-private class Tastes(stories: List<Story>) {
+internal class Tastes(stories: List<Story>) {
     // Words a feed repeats in story after story say nothing about one of them. Counting them
     // against it would punish the feed.
     private val refrains = stories.filter { it.interest() < 0 }.map { it.feedUrl }.toSet().let { turned ->
@@ -147,54 +147,78 @@ fun turnedDown(story: Story, stories: List<Story>): List<String> {
 
 private data class Ranked(val entry: Entry, val score: Double, val reason: String, val explore: Boolean)
 
-fun discover(stories: List<Story>, feeds: List<Feed>, now: Long): List<Pick> {
-    val byUrl = feeds.associateBy { it.url }
+/** Everything the reader's own feeds and reactions say, as used to rank stories and to choose feeds. */
+internal class Profile(stories: List<Story>, feeds: List<Feed>) {
     val topics = Signals()
     val publishers = Signals()
     val tastes = Tastes(stories)
-    val words = tastes.words
-    val seen = Seen()
-    val pool = mutableListOf<Entry>()
+    val engaged = mutableMapOf<String, Int>()
     val subscriptionWords = mutableSetOf<String>()
-    for (feed in feeds) if (feed.followed) {
-        topics.add(feed.topic.trim().lowercase(), 2.0)
-        if (feed.topic == "Personal") {
-            // Custom feeds have no editorial category. Sample recent headlines to infer one.
-            val headlines = stories.asSequence().filter { it.feedUrl == feed.url }
-                .take(8).joinToString(" ") { it.title }
-            val labels = word.findAll((feed.name + " " + headlines).lowercase()).map { it.value }
-                .filterNot { it in filler }.distinct().take(60)
-            for (term in labels) {
-                words.add(term, .4)
-                subscriptionWords.add(term)
+
+    init {
+        val byUrl = feeds.associateBy { it.url }
+        for (feed in feeds) if (feed.followed) {
+            topics.add(feed.topic.trim().lowercase(), 2.0)
+            if (feed.topic == "Personal") {
+                // Custom feeds have no editorial category. Sample recent headlines to infer one.
+                val headlines = stories.asSequence().filter { it.feedUrl == feed.url }
+                    .take(8).joinToString(" ") { it.title }
+                val labels = word.findAll((feed.name + " " + headlines).lowercase()).map { it.value }
+                    .filterNot { it in filler }.distinct().take(60)
+                for (term in labels) {
+                    tastes.words.add(term, .4)
+                    subscriptionWords.add(term)
+                }
             }
         }
-    }
-
-    // Order matters: what the reader does after turning a subject down can bring it back.
-    for (s in stories.sortedBy { it.reacted() }) {
-        val feed = byUrl[s.feedUrl]
-        val e = Entry(s, feed, feed?.topic.orEmpty().trim().lowercase())
-        val weight = s.interest()
-        if (weight != 0.0) {
+        // Order matters: what the reader does after turning a subject down can bring it back.
+        for (s in stories.filter { it.interest() != 0.0 }.sortedBy { it.reacted() }) {
+            val feed = byUrl[s.feedUrl]
+            val weight = s.interest()
             val source = feed?.name?.takeIf { it.isNotBlank() && (s.liked || s.openedAt > 0) }
                 ?.let { Evidence(it.take(32), s.liked) }
             // Turning a story down is about its subject. It never counts against its feed or that feed's topic.
             if (weight > 0) {
                 publishers.add(s.feedUrl, weight, source)
-                topics.add(e.topic, weight, source)
+                topics.add(feed?.topic.orEmpty().trim().lowercase(), weight, source)
+                engaged[s.feedUrl] = (engaged[s.feedUrl] ?: 0) + 1
             }
             tastes.learn(s, source)
         }
+    }
+}
+
+/** [ignored]: how often each feed was shown without anything coming of it. */
+fun discover(stories: List<Story>, feeds: List<Feed>, now: Long, ignored: Map<String, Int> = emptyMap()): List<Pick> =
+    rank(Profile(stories, feeds), stories, feeds, now, ignored)
+
+internal fun rank(profile: Profile, stories: List<Story>, feeds: List<Feed>, now: Long, ignored: Map<String, Int>): List<Pick> {
+    val byUrl = feeds.associateBy { it.url }
+    val topics = profile.topics
+    val publishers = profile.publishers
+    val tastes = profile.tastes
+    val words = tastes.words
+    val subscriptionWords = profile.subscriptionWords
+    val seen = Seen()
+    val pool = mutableListOf<Entry>()
+    for (s in stories) {
+        val feed = byUrl[s.feedUrl]
+        val e = Entry(s, feed, feed?.topic.orEmpty().trim().lowercase())
         // Orphaned history still teaches us, but don't surface a removed source.
-        if (weight != 0.0 || s.readAt > 0 || feed?.followed != false) seen.add(e) else pool.add(e)
+        if (s.interest() != 0.0 || s.dismissed || s.readAt > 0 || feed?.followed != false) seen.add(e) else pool.add(e)
+    }
+    // A monthly essay is still fresh after a week; a wire story is not.
+    val pace = pool.groupBy { it.story.feedUrl }.mapValues { (_, entries) ->
+        val dates = entries.map { it.story.published }.filter { it > 0 }
+        if (dates.size < 3) 3.0
+        else (3.0 * (dates.max() - dates.min()) / 86_400_000.0 / (dates.size - 1)).coerceIn(3.0, 21.0)
     }
 
     val ranked = pool.filterNot(seen::contains).map { e ->
         val s = e.story
         val ageDays = (now.toDouble() - s.published) / 86_400_000.0
         val freshness = if (s.published <= 0 || ageDays < -0.25) 0.65
-            else 2.5 / (1 + ageDays.coerceAtLeast(0.0) / 3)
+            else 2.5 / (1 + ageDays.coerceAtLeast(0.0) / (pace[s.feedUrl] ?: 3.0))
         val topic = topics[e.topic]
         val publisher = publishers[s.feedUrl]
         val about = subjects(s)
@@ -224,11 +248,13 @@ fun discover(stories: List<Story>, feeds: List<Feed>, now: Long): List<Pick> {
             overlap > 0 -> "Related to your reading"
             topic > 0 -> "More in " + e.feed?.topic.orEmpty().trim().take(32)
             publisher > 0 -> "More from this feed"
+            e.topic == "personal" -> "From a feed you added"
             e.topic.isNotBlank() -> "Explore " + e.feed?.topic.orEmpty().trim().take(32)
             else -> "Something to try"
         }
         val impression = if (s.seenAt > 0 && now - s.seenAt < 86_400_000) 30.0 else 0.0
-        Ranked(e, freshness + 1.6 * topic + publisher + 1.8 * overlap + 1.2 * liking - aversion - impression, reason,
+        Ranked(e, freshness + 1.6 * topic + publisher + 1.8 * overlap + 1.2 * liking - aversion - impression -
+            .4 * ln1p((ignored[s.feedUrl] ?: 0).toDouble()), reason,
             topic == 0.0 && publisher == 0.0 && overlap >= 0 && aversion == 0.0)
     }.sortedByDescending { it.score }
 

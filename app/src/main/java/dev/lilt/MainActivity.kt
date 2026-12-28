@@ -113,7 +113,7 @@ private fun Welcome(vm: Shelf) {
                     Modifier.padding(top = 7.dp), color = muted, fontSize = 15.sp, lineHeight = 22.sp)
                 FlowRow(Modifier.padding(vertical = 19.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    for (t in topics) {
+                    for (t in starters) {
                         val chosen = t in selected.value
                         Chip(t, chosen, symbol(t)) {
                             selected.value = if (chosen) selected.value - t else selected.value + t

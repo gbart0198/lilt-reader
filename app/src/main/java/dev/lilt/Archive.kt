@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.database.sqlite.transaction
 
 // Writes are serialized by Shelf. Read-only coverage scans use their own cursor off the UI thread.
-class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 3) {
+class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE feeds(url TEXT PRIMARY KEY, name TEXT, topic TEXT, followed INTEGER)")
         db.execSQL("""CREATE TABLE stories(
@@ -19,7 +19,12 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 3) 
             reactedAt INTEGER DEFAULT 0, tags TEXT
         )""")
         db.execSQL("CREATE INDEX byfeed ON stories(feed, fetched DESC)")
+        createScouts(db)
     }
+
+    private fun createScouts(db: SQLiteDatabase) = db.execSQL("""CREATE TABLE scouts(url TEXT PRIMARY KEY,
+        role INTEGER DEFAULT 0, checkedAt INTEGER DEFAULT 0, nextAt INTEGER DEFAULT 0, fails INTEGER DEFAULT 0,
+        shown INTEGER DEFAULT 0, etag TEXT DEFAULT '', modified TEXT DEFAULT '')""")
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // Preserve the feed's own links even when a reader fetches longer publisher text.
@@ -28,6 +33,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 3) 
             db.execSQL("ALTER TABLE stories ADD COLUMN reactedAt INTEGER DEFAULT 0")
             db.execSQL("ALTER TABLE stories ADD COLUMN tags TEXT")
         }
+        if (oldVersion < 4) createScouts(db)
     }
 
     fun feeds(): List<Feed> {
@@ -46,10 +52,33 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 3) 
             arrayOf<Any>(feed.url, feed.name, feed.topic, if (feed.followed) 1 else 0))
     }
 
-    fun stories(): List<Story> = buildList {
+    fun scouts(): Map<String, Scout> = buildMap {
+        readableDatabase.rawQuery("SELECT url,role,checkedAt,nextAt,fails,shown,etag,modified FROM scouts", null).use {
+            while (it.moveToNext()) put(it.getString(0), Scout(it.getString(0), it.getInt(1), it.getLong(2), it.getLong(3),
+                it.getInt(4), it.getInt(5), it.getString(6), it.getString(7)))
+        }
+    }
+
+    fun scout(s: Scout) {
+        writableDatabase.execSQL("INSERT OR REPLACE INTO scouts VALUES(?,?,?,?,?,?,?,?)",
+            arrayOf<Any>(s.url, s.role, s.checkedAt, s.nextAt, s.fails, s.shown, s.etag, s.modified))
+    }
+
+    /** What stays in memory: followed feeds and whatever the reader acted on. For You's other stories stay on disk. */
+    fun stories(): List<Story> = read("""WHERE feed IN (SELECT url FROM feeds WHERE followed=1)
+        OR saved=1 OR liked=1 OR dismissed=1 OR openedAt>0 OR readAt>0
+        ORDER BY CASE WHEN published > 0 THEN published ELSE fetched END DESC, rowid ASC""")
+
+    /** The latest untouched stories of a few feeds, for one ranking. */
+    fun candidates(feeds: List<String>, now: Long): List<Story> = feeds.flatMap { feed ->
+        read("""WHERE feed=? AND saved=0 AND liked=0 AND dismissed=0 AND openedAt=0 AND readAt=0
+            AND seenAt<${now - 3 * 86_400_000L} AND (published=0 OR published>${now - 120 * 86_400_000L})
+            ORDER BY CASE WHEN published > 0 THEN published ELSE fetched END DESC LIMIT 8""", feed)
+    }
+
+    private fun read(where: String, vararg args: String): List<Story> = buildList {
         readableDatabase.rawQuery("""SELECT id,feed,title,link,summary,image,author,published,
-            readAt,saved,dismissed,progress,liked,openedAt,seenAt,reactedAt,tags FROM stories
-            ORDER BY CASE WHEN published > 0 THEN published ELSE fetched END DESC, rowid ASC""", null).use {
+            readAt,saved,dismissed,progress,liked,openedAt,seenAt,reactedAt,tags FROM stories $where""", args).use {
             while (it.moveToNext()) add(Story(
                 id = it.getString(0), feedUrl = it.getString(1), title = it.getString(2),
                 link = it.getString(3), summary = it.getString(4), image = it.getString(5),
@@ -114,7 +143,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 3) 
         }
     }
 
-    fun cache(url: String, stories: List<Story>) {
+    fun cache(url: String, stories: List<Story>, keep: Int = 80) {
         val now = System.currentTimeMillis()
         writableDatabase.transaction {
             for (s in stories) {
@@ -142,7 +171,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 3) 
             }
             // Bound the rotating feed cache, but don't forget what the reader has acted on.
             execSQL("""DELETE FROM stories WHERE feed=? AND saved=0 AND liked=0 AND openedAt=0 AND readAt=0 AND dismissed=0
-                AND rowid NOT IN (SELECT rowid FROM stories WHERE feed=? ORDER BY fetched DESC, published DESC LIMIT 80)""",
+                AND rowid NOT IN (SELECT rowid FROM stories WHERE feed=? ORDER BY fetched DESC, published DESC LIMIT $keep)""",
                 arrayOf(url, url))
         }
     }

@@ -17,6 +17,8 @@ enum class Section(val glyph: String) {
     Inbox("book-open"), Discover("compass"), Saved("bookmark"), Feeds("rss")
 }
 
+private fun Story.untouched() = !saved && !liked && !dismissed && openedAt == 0L && readAt == 0L
+
 class Dismissal(val before: Story, val subjects: List<String>)
 
 class Shelf(app: Application) : AndroidViewModel(app) {
@@ -82,6 +84,8 @@ class Shelf(app: Application) : AndroidViewModel(app) {
 
     var picks by mutableStateOf<List<Pick>>(emptyList())
         private set
+    var scouts by mutableStateOf<Map<String, Scout>>(emptyMap())
+        private set
     var curating by mutableStateOf(false)
         private set
     private var lastCuration = 0L
@@ -90,6 +94,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             feeds = withContext(disk) { archive.feeds() }
+            scouts = withContext(disk) { archive.scouts() }
             reload()
             ready = true
             if (!setup) refresh()
@@ -103,7 +108,9 @@ class Shelf(app: Application) : AndroidViewModel(app) {
             val before = revision
             val rows = withContext(disk) { archive.stories() }
             if (before == revision) {
-                stories = rows
+                // Cards on the deck may not be the reader's yet. Keep them reachable for a tap.
+                val known = rows.mapTo(HashSet()) { it.id }
+                stories = rows + picks.mapNotNull { pick -> (byId[pick.story.id] ?: pick.story).takeIf { it.id !in known } }
                 feedRevision++
                 return
             }
@@ -145,22 +152,51 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         following.forEach { feed -> viewModelScope.launch { sync(feed) } }
     }
 
-    private suspend fun sync(feed: Feed, showNow: Boolean = true) {
+    private suspend fun sync(feed: Feed, showNow: Boolean = true, whole: Boolean = false) {
         if (feed.url in fetching) return
         fetching += feed.url
         try {
-            val (_, parsed) = requests.withPermit {
-                withContext(Dispatchers.IO) { fetchFeed(feed.url) }
+            // Right after following, ask for everything: For You keeps only the latest few.
+            val known = (scouts[feed.url] ?: Scout(feed.url)).let { if (whole) it.copy(etag = "", modified = "") else it }
+            val (parsed, page) = requests.withPermit { withContext(Dispatchers.IO) { revisit(known) } }
+            val followed = sources[feed.url]?.followed == true
+            withContext(disk) {
+                if (followed) archive.cache(feed.url, parsed.stories)
+                else archive.cache(feed.url, parsed.stories.sortedByDescending { it.published }.take(12), 12)
             }
-            withContext(disk) { archive.cache(feed.url, parsed.stories) }
-            if (showNow || sources[feed.url]?.followed == true) reload()
+            note(feed.url) { it.checked(System.currentTimeMillis(), parsed.stories, page.etag, page.modified) }
+            if (showNow || followed) reload()
+            failed -= feed.url
+        } catch (e: Unchanged) {
+            note(feed.url) { it.checked(System.currentTimeMillis(), null) }
             failed -= feed.url
         } catch (e: Exception) {
             if (e is CancellationException) throw e
+            val now = System.currentTimeMillis()
+            note(feed.url) { if (e is IOException && e !is Refused) it.unreachable(now) else it.failed(now) }
             failed += feed.url
         } finally {
             fetching -= feed.url
         }
+    }
+
+    private suspend fun note(url: String, change: (Scout) -> Scout) {
+        val updated = change(scouts[url] ?: Scout(url))
+        scouts = scouts + (url to updated)
+        withContext(disk) { archive.scout(updated) }
+    }
+
+    fun inForYou(feed: Feed): Boolean {
+        val role = scouts[feed.url]?.role ?: 0
+        return role > 0 || role == 0 && feed.url in catalogUrls
+    }
+
+    /** Lets For You draw on these feeds, or keeps them out. Following is separate. */
+    fun offer(chosen: List<Feed>, on: Boolean) {
+        val updated = chosen.map { (scouts[it.url] ?: Scout(it.url)).copy(role = if (!on) -1 else if (it.url in catalogUrls) 0 else 1) }
+        scouts = scouts + updated.associateBy { it.url }
+        lastCuration = 0
+        viewModelScope.launch { withContext(disk) { updated.forEach(archive::scout) } }
     }
 
     fun follow(feed: Feed) {
@@ -170,11 +206,11 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             withContext(disk) { archive.follow(updated) }
             if (section == Section.Discover) rerank(currentPick)
-            if (updated.followed) sync(updated)
+            if (updated.followed) sync(updated, whole = true)
         }
     }
 
-    fun add(raw: String, done: () -> Unit) {
+    fun add(raw: String, toInbox: Boolean = true, done: () -> Unit) {
         if (adding) return
         addError = null
         val url = runCatching { normalize(raw) }.getOrElse {
@@ -189,7 +225,8 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val (found, parsed) = withContext(Dispatchers.IO) { fetchFeed(url, true) }
-                val feed = (sources[found] ?: Feed(found, parsed.name.take(80), "Personal")).copy(followed = true)
+                val feed = (sources[found] ?: Feed(found, parsed.name.take(80), "Personal"))
+                    .let { if (toInbox) it.copy(followed = true) else it }
                 withContext(disk) {
                     archive.cache(found, parsed.stories)
                     archive.follow(feed)
@@ -198,8 +235,13 @@ class Shelf(app: Application) : AndroidViewModel(app) {
                 reload()
                 failed -= found
                 done()
-                filter = found
-                section = Section.Inbox
+                if (toInbox) {
+                    filter = found
+                    section = Section.Inbox
+                } else {
+                    offer(listOf(feed), true)
+                    tell("${feed.name} is now part of For You")
+                }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 addError = if (e is IOException) "Couldn’t reach that source. Check the address or your connection."
@@ -214,18 +256,34 @@ class Shelf(app: Application) : AndroidViewModel(app) {
 
     fun seen(id: String) {
         val story = byId[id] ?: return
+        val first = story.seenAt == 0L
         change(listOf(story.copy(seenAt = System.currentTimeMillis())))
+        if (first) viewModelScope.launch { note(story.feedUrl) { it.copy(shown = it.shown + 1) } }
     }
 
     fun enterDiscover(refresh: Boolean = false) {
         currentPick = null
         picks = emptyList()
         rerank()
-        if (curating || (!refresh && System.currentTimeMillis() - lastCuration < 900_000)) return
+        if (refresh || System.currentTimeMillis() - lastCuration > 900_000) curate()
+    }
+
+    /** Looks at the next few feeds when the reader nears the end of the deck. */
+    fun extend(remaining: Int) {
+        if (remaining < 8 && System.currentTimeMillis() - lastCuration > 30_000) curate()
+    }
+
+    private fun forYou() = feeds.filter { !it.followed && inForYou(it) }
+
+    private fun curate() {
+        if (curating || !ready) return
         curating = true
         viewModelScope.launch {
-            val pool = catalog.filter { sources[it.url]?.followed != true }
-                .sortedByDescending { f -> following.any { it.topic == f.topic } }
+            val corpus = stories
+            val known = feeds
+            val pool = withContext(Dispatchers.Default) {
+                scout(Profile(corpus, known), forYou(), scouts, System.currentTimeMillis())
+            }
             coroutineScope {
                 for (feed in pool) launch {
                     sync(feed, false)
@@ -236,7 +294,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
                 }
             }
             reload()
-            if (pool.any { it.url !in failed }) lastCuration = System.currentTimeMillis()
+            if (pool.isEmpty() || pool.any { it.url !in failed }) lastCuration = System.currentTimeMillis()
             curating = false
             rerank(currentPick)
         }
@@ -244,20 +302,32 @@ class Shelf(app: Application) : AndroidViewModel(app) {
 
     private fun rerank(through: String? = null) {
         val corpus = stories
-        val inputs = feeds.filter { f -> f.followed || catalog.any { it.url == f.url } }
+        val known = feeds
+        val pool = forYou()
+        val inputs = known.filter { it.followed } + pool
+        val notes = scouts
         rankJob?.cancel()
         rankJob = viewModelScope.launch {
             val ranked = withContext(Dispatchers.Default) {
-                discover(corpus, inputs, System.currentTimeMillis())
+                val now = System.currentTimeMillis()
+                val profile = Profile(corpus, known)
+                val urls = shortlist(profile, pool, notes).map { it.url }
+                val ids = corpus.mapTo(HashSet()) { it.id }
+                val fresh = withContext(disk) { archive.candidates(urls, now) }.filter { it.id !in ids }
+                // Untouched cards of the current deck are in the corpus, seen or not.
+                rank(profile, corpus.filterNot { it.seenAt > now - 3 * 86_400_000L && it.untouched() } + fresh,
+                    inputs, now, ignored(notes, profile))
             }
             // New arrivals should not move the card under a reader’s finger, even if they swiped on meanwhile.
             val keep = if (through == null) -1
                 else picks.indexOfLast { it.story.id == through || it.story.id == currentPick }
             picks = when {
-                keep >= 0 -> (picks.take(keep + 1) + ranked).distinctBy { it.story.id }.take(100)
+                keep >= 0 -> (picks.take(keep + 1) + ranked).distinctBy { it.story.id }.take(keep + 101)
                 curating && picks.isNotEmpty() -> (picks + ranked).distinctBy { it.story.id }.take(100)
                 else -> ranked
             }
+            val present = stories.mapTo(HashSet()) { it.id }
+            stories = stories + picks.map { it.story }.filter { it.id !in present }
         }
     }
 

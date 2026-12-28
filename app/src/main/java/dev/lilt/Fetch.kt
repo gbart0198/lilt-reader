@@ -100,14 +100,21 @@ fun normalize(raw: String): String {
     return url.newBuilder().fragment(null).build().toString()
 }
 
-data class Page(val url: String, val text: String)
+data class Page(val url: String, val text: String, val etag: String = "", val modified: String = "")
+class Unchanged : IOException("Not modified")
+class Refused(code: Int) : IOException("Publisher returned $code")
 
-private fun fetch(url: String, manual: Boolean = false): Page {
+private fun fetch(url: String, manual: Boolean = false, known: Scout? = null): Page {
     val request = Request.Builder().url(normalize(url))
         .header("User-Agent", "Lilt/1.1 (Android; RSS reader)")
-        .apply { if (manual) tag(Manual) }.build()
+        .apply {
+            if (manual) tag(Manual)
+            if (known != null && known.etag.isNotEmpty()) header("If-None-Match", known.etag)
+            if (known != null && known.modified.isNotEmpty()) header("If-Modified-Since", known.modified)
+        }.build()
     return (if (manual) manualClient else client).newCall(request).execute().use { result ->
-        if (!result.isSuccessful) throw IOException("Publisher returned ${result.code}")
+        if (result.code == 304 && known != null) throw Unchanged()
+        if (!result.isSuccessful) throw Refused(result.code)
         val media = result.body.contentType()
         if (manual && media != null && media.subtype !in setOf("html", "xhtml+xml", "json")) {
             throw ReadDeclined("This format needs a browser. Open the original instead.")
@@ -128,11 +135,17 @@ private fun fetch(url: String, manual: Boolean = false): Page {
             (result.header("cf-mitigated") == "challenge" || challengePage(text))) {
             budget.finish(result.request.url.host.trimEnd('.'), 403, null, System.currentTimeMillis())
         }
-        Page(result.request.url.toString(), text)
+        Page(result.request.url.toString(), text, result.header("ETag").orEmpty(), result.header("Last-Modified").orEmpty())
     }
 }
 
 fun manualRead(url: String) = fetch(url, true)
+
+/** Asks a feed again, throwing [Unchanged] if it has nothing new. */
+fun revisit(known: Scout): Pair<Parsed, Page> {
+    val page = fetch(known.url, known = known)
+    return parseFeed(page.text, known.url, System.currentTimeMillis()) to page.copy(text = "")
+}
 
 fun fetchFeed(url: String, autodetect: Boolean = false): Pair<String, Parsed> {
     val page = fetch(url).text
