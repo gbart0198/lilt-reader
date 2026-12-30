@@ -22,7 +22,9 @@ data class Story(
     // When the reader last liked, saved or turned down the story, so newer choices can outweigh older ones.
     val reactedAt: Long = 0L,
     // The publisher's own categories, one per line.
-    val tags: String = ""
+    val tags: String = "",
+    // Whether the linked page was already asked for a picture, found or not.
+    val looked: Boolean = false
 )
 
 data class Parsed(val name: String, val stories: List<Story>, val substack: Boolean = false)

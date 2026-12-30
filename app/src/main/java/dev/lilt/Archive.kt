@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.database.sqlite.transaction
 
 // Writes are serialized by Shelf. Read-only coverage scans use their own cursor off the UI thread.
-class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) {
+class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE feeds(url TEXT PRIMARY KEY, name TEXT, topic TEXT, followed INTEGER)")
         db.execSQL("""CREATE TABLE stories(
@@ -16,7 +16,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
             readAt INTEGER DEFAULT 0, saved INTEGER DEFAULT 0, dismissed INTEGER DEFAULT 0,
             progress REAL DEFAULT 0, expanded INTEGER DEFAULT 0, liked INTEGER DEFAULT 0,
             openedAt INTEGER DEFAULT 0, seenAt INTEGER DEFAULT 0, feedCopy TEXT,
-            reactedAt INTEGER DEFAULT 0, tags TEXT
+            reactedAt INTEGER DEFAULT 0, tags TEXT, looked INTEGER DEFAULT 0
         )""")
         db.execSQL("CREATE INDEX byfeed ON stories(feed, fetched DESC)")
         createScouts(db)
@@ -38,6 +38,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
             // Stories already on disk count as looked at, so For You has something to show offline.
             db.execSQL("INSERT INTO scouts(url, checkedAt) SELECT DISTINCT feed, 1 FROM stories")
         }
+        if (oldVersion < 5) db.execSQL("ALTER TABLE stories ADD COLUMN looked INTEGER DEFAULT 0")
     }
 
     fun feeds(): List<Feed> {
@@ -97,14 +98,15 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
 
     private fun read(where: String, vararg args: String): List<Story> = buildList {
         readableDatabase.rawQuery("""SELECT id,feed,title,link,summary,image,author,published,
-            readAt,saved,dismissed,progress,liked,openedAt,seenAt,reactedAt,tags FROM stories $where""", args).use {
+            readAt,saved,dismissed,progress,liked,openedAt,seenAt,reactedAt,tags,looked FROM stories $where""", args).use {
             while (it.moveToNext()) add(Story(
                 id = it.getString(0), feedUrl = it.getString(1), title = it.getString(2),
                 link = it.getString(3), summary = it.getString(4), image = it.getString(5),
                 author = it.getString(6), published = it.getLong(7), readAt = it.getLong(8),
                 saved = it.getInt(9) == 1, dismissed = it.getInt(10) == 1, progress = it.getFloat(11),
                 liked = it.getInt(12) == 1, openedAt = it.getLong(13), seenAt = it.getLong(14),
-                reactedAt = it.getLong(15), tags = it.getString(16).orEmpty()
+                reactedAt = it.getLong(15), tags = it.getString(16).orEmpty(),
+                looked = it.getInt(17) == 1
             ))
         }
     }
@@ -137,6 +139,11 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 4) 
             }
         }
         return groupPosts(found)
+    }
+
+    /** Remembers the answer either way, so each page is asked once. */
+    fun looked(id: String, image: String?) {
+        writableDatabase.execSQL("UPDATE stories SET looked=1, image=COALESCE(image, ?) WHERE id=?", arrayOf(image, id))
     }
 
     fun expand(id: String, html: String, image: String?) {

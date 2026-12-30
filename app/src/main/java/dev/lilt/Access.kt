@@ -51,6 +51,9 @@ internal class ReadBudget(
     private val get: (String) -> Long, private val put: (String, Long) -> Unit
 ) {
     @Synchronized
+    fun until(host: String) = get(host)
+
+    @Synchronized
     fun begin(host: String, now: Long) {
         val delay = get(host) - now
         if (delay > 0) {

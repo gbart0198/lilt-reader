@@ -77,13 +77,14 @@ fun Timeline(vm: Shelf, library: Boolean) {
     var bulk by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val filter = if (library) null else vm.filter
-    val source = vm.sources[filter]
-    val corpus = remember(vm.stories, vm.following, filter, library, category) {
+    val shown = if (library) emptySet() else vm.shown
+    val label = if (filter != null) vm.sources[filter]?.name.orEmpty() else showing(vm.following, shown)
+    val corpus = remember(vm.stories, vm.following, shown, library, category) {
         if (library) when (category) {
             1 -> vm.stories.filter { it.liked }
             2 -> vm.stories.filter { it.openedAt > 0 }.sortedByDescending { it.openedAt }
             else -> vm.stories.filter { it.saved }
-        } else vm.inbox.filter { filter == null || it.feedUrl == filter }
+        } else vm.inbox.filter { it.feedUrl in shown }
     }
     val matches = remember(corpus, query, category) {
         corpus.filter {
@@ -96,11 +97,11 @@ fun Timeline(vm: Shelf, library: Boolean) {
     val unread = corpus.count { it.readAt == 0L }
     val listState = rememberLazyListState()
     val labels = if (library) listOf("Bookmarks", "Liked", "History") else listOf("All", "Unread  $unread")
-    val unavailable = vm.following.filter { it.url in vm.failed && (filter == null || filter == it.url) }
+    val unavailable = vm.following.filter { it.url in vm.failed && it.url in shown }
     fun endSearch() { searching = false; query = "" }
     BackHandler(searching || filter != null) { if (searching) endSearch() else vm.filter = null }
     var prior by rememberSaveable { mutableStateOf("") }
-    val key = "$category/$filter/$query"
+    val key = "$category/${shown.hashCode()}/$query"
     LaunchedEffect(key) {
         if (prior.isNotEmpty() && prior != key) listState.scrollToItem(0)
         prior = key
@@ -128,21 +129,14 @@ fun Timeline(vm: Shelf, library: Boolean) {
             labels.forEachIndexed { i, name -> Chip(name, category == i) { category = i } }
             if (!library) Box {
                 var choosing by remember { mutableStateOf(false) }
-                Row(Modifier.widthIn(max = 200.dp).clip(Pill)
-                    .clickable { choosing = true }.heightIn(min = 42.dp).padding(horizontal = 9.dp),
+                Row(Modifier.widthIn(max = 230.dp).clip(Pill)
+                    .clickable { vm.filter = null; choosing = true }.heightIn(min = 42.dp).padding(horizontal = 9.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(source?.name ?: "All feeds", Modifier.weight(1f, false), color = wine,
+                    Text(label, Modifier.weight(1f, false), color = wine,
                         fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Glyph("chevron-down", wine, 17.dp)
                 }
-                DropdownMenu(choosing, { choosing = false }, shape = round(18.dp), containerColor = sheet) {
-                    (listOf<Feed?>(null) + vm.following).forEach { feed ->
-                        DropdownMenuItem(text = { Text(feed?.name ?: "All feeds", fontFamily = Sans) }, onClick = {
-                            vm.filter = feed?.url
-                            choosing = false
-                        })
-                    }
-                }
+                if (choosing) FeedChooser(vm.following, shown, vm::choose) { choosing = false }
             }
         }
         PullToRefreshBox(isRefreshing = !library && vm.refreshing && matches.isNotEmpty(),
@@ -166,6 +160,8 @@ fun Timeline(vm: Shelf, library: Boolean) {
                         }
                         vm.following.isEmpty() -> Empty("Make it yours", "Add a favorite website or follow a feed.",
                             "rss", "Browse feeds") { vm.section = Section.Feeds }
+                        shown.isEmpty() -> Empty("No feeds chosen", "Choose the feeds you’d like to see here.",
+                            "list-filter", "Show all feeds") { vm.choose(vm.following.mapTo(HashSet()) { it.url }) }
                         vm.refreshing -> Loading("Gathering your stories…")
                         unavailable.isNotEmpty() -> Empty("Can’t reach your feeds",
                             "Check your connection and try again.", "wifi-off", "Retry", vm::refresh)
@@ -178,6 +174,11 @@ fun Timeline(vm: Shelf, library: Boolean) {
                     val open = { vm.open(story) }
                     val more = { sheetStory = story }
                     val save = { vm.save(story) }
+                    // Only for rows that stay on screen, not for those flying past.
+                    if (vm.wantsPicture(story)) LaunchedEffect(story.id) {
+                        kotlinx.coroutines.delay(400)
+                        vm.picture(story)
+                    }
                     Box(Modifier.animateItem()) {
                         if (index == 0 && !library && !searching) Lead(story, feed, open, more, save)
                         else StoryRow(story, feed, open, more, save)
@@ -188,7 +189,7 @@ fun Timeline(vm: Shelf, library: Boolean) {
     }
     if (bulk) AlertDialog(onDismissRequest = { bulk = false }, containerColor = sheet,
         title = { Text("Mark $unread as read?", fontFamily = Display) },
-        text = { Text(source?.name ?: "All your followed feeds", fontFamily = Sans) },
+        text = { Text(if (label == "All feeds") "All your followed feeds" else label, fontFamily = Sans) },
         confirmButton = {
             TextButton({ vm.mark(corpus.filter { it.readAt == 0L }, true); bulk = false }) { Text("Mark read") }
         }, dismissButton = { TextButton({ bulk = false }) { Text("Cancel") } })

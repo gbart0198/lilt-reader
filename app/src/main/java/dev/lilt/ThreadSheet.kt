@@ -46,16 +46,16 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThreadSheet(id: String, visible: Boolean, reading: Reading, paper: Color, text: Color, accent: Color,
-                fetch: suspend (String) -> Discussion, close: () -> Unit) {
+                fetch: suspend (String) -> Discussion, ready: (String) -> Discussion?, close: () -> Unit) {
     // Keep the reader's position and folds outside the sheet's dialog lifetime.
     val scroll = rememberLazyListState()
     val collapsed = rememberSaveable(id) { mutableStateOf(emptyList<String>()) }
     if (!visible) return
     val context = LocalContext.current
-    var result by remember(id) { mutableStateOf<Discussion?>(null) }
+    var result by remember(id) { mutableStateOf(ready(id)) }
     var error by remember(id) { mutableStateOf<String?>(null) }
     LaunchedEffect(id) {
-        try {
+        if (result == null) try {
             result = fetch(id)
         } catch (e: Exception) {
             if (e is CancellationException) throw e

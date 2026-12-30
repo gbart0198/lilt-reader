@@ -89,6 +89,10 @@ fun Discover(vm: Shelf) {
                 val pick = vm.picks[page]
                 val s = vm.byId[pick.story.id] ?: pick.story
                 val f = vm.sources.getValue(s.feedUrl)
+                if (vm.wantsPicture(s)) LaunchedEffect(s.id) {
+                    kotlinx.coroutines.delay(400)
+                    vm.picture(s)
+                }
                 val offset = { (pager.currentPage - page + pager.currentPageOffsetFraction).coerceIn(-1f, 1f) }
                 BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
                     val short = maxHeight < 610.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.13f

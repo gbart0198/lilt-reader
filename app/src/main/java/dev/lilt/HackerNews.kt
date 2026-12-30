@@ -1,6 +1,11 @@
 package dev.lilt
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 
@@ -40,9 +45,15 @@ data class Discussion(val replies: List<Reply>, val limited: Boolean) {
 
 // Algolia's item endpoint includes the nested conversation in one response. Never request
 // children individually or run any of the user-supplied HTML. Keep the sheet bounded.
-fun parseDiscussion(payload: String, expected: String): Discussion {
+fun parseDiscussion(payload: String, expected: String, ranking: List<String> = emptyList()): Discussion {
     val root = JSONObject(payload)
     require(itemNumber.matches(expected) && root.optString("id") == expected)
+    // HN Search lists comments oldest first. Hacker News itself knows which are on top.
+    if (ranking.isNotEmpty()) root.optJSONArray("children")?.let { all ->
+        val place = ranking.withIndex().associate { it.value to it.index }
+        val sorted = List(all.length()) { all.opt(it) }.sortedBy { place[(it as? JSONObject)?.optString("id")] ?: Int.MAX_VALUE }
+        root.put("children", JSONArray(sorted))
+    }
     val replies = mutableListOf<Reply>()
     val seen = mutableSetOf(expected)
     var remaining = 120_000
@@ -94,8 +105,25 @@ fun parseDiscussion(payload: String, expected: String): Discussion {
     return Discussion(replies, limited)
 }
 
-fun readDiscussion(id: String): Discussion {
+fun parseRanking(payload: String): List<String> = JSONObject(payload).optJSONArray("kids")
+    ?.let { kids -> List(minOf(kids.length(), 500)) { kids.optString(it) } }.orEmpty()
+
+/** The whole conversation in one request, and its order in another small one. Without the order it still reads fine. */
+suspend fun readDiscussion(id: String): Discussion = coroutineScope {
     require(itemNumber.matches(id))
-    val page = manualRead("https://hn.algolia.com/api/v1/items/$id")
-    return parseDiscussion(page.text, id)
+    val order = async(Dispatchers.IO) {
+        runCatching { parseRanking(readQuickly("https://hacker-news.firebaseio.com/v0/item/$id.json")) }.getOrDefault(emptyList())
+    }
+    var tries = 0
+    var page: Page? = null
+    while (page == null) try { page = manualRead("https://hn.algolia.com/api/v1/items/$id") } catch (e: ReadDeclined) {
+        // Two stories opened in quick succession: only our own spacing.
+        if (e.wait == 0L || ++tries > 3) throw e
+        delay(e.wait + 50)
+    }
+    parseDiscussion(page.text, id, order.await())
 }
+
+/** A story whose feed only points at a page and at the talk about it. */
+fun fromHackerNews(s: Story) = s.feedUrl.substringAfter("://").substringBefore('/').let { it == "hnrss.org" || it == "news.ycombinator.com" } ||
+    s.summary.startsWith("Discussion on Hacker News")

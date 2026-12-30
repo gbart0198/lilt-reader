@@ -55,7 +55,7 @@ private fun colors(paper: Paper): ReaderPalette {
 fun Reader(
     story: Story, feed: Feed, reading: Reading, loading: Boolean, canExpand: Boolean,
     needsPage: Boolean, onText: (FullText) -> Unit,
-    threadId: String?, loadDiscussion: suspend (String) -> Discussion,
+    threadId: String?, loadDiscussion: suspend (String) -> Discussion, readyDiscussion: (String) -> Discussion?,
     onExpand: () -> Unit, onClose: () -> Unit, onSave: () -> Unit, onLike: () -> Unit, onUnread: () -> Unit,
     onReading: (Reading) -> Unit, onProgress: (Float) -> Unit, onFollow: () -> Unit
 ) = key(story.id) {
@@ -65,7 +65,7 @@ fun Reader(
     var options by remember { mutableStateOf(false) }
     var conversation by rememberSaveable { mutableStateOf(false) }
     if (threadId != null) {
-        ThreadSheet(threadId, conversation, reading, palette.page, palette.ink, palette.accent, loadDiscussion) {
+        ThreadSheet(threadId, conversation, reading, palette.page, palette.ink, palette.accent, loadDiscussion, readyDiscussion) {
             conversation = false
         }
     }

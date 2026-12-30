@@ -404,8 +404,24 @@ private fun Element.outerMatches(selector: String): List<Element> {
     return matches.filter { node -> node.parents().none { it in matches } }
 }
 
-fun leadImage(html: String, url: String): String? = Jsoup.parse(html.take(200_000), url)
-    .selectFirst("meta[property=og:image],meta[name=twitter:image]")?.attr("content")?.let { secure(it, url) }
+private val furniture = Regex("(?i)(?<![a-z])(?:logo|icons?)(?![a-z])|favicon|avatar|sprite|badge|button|banner-ad|placeholder|gravatar|emoji|spacer|shields\\.io")
+
+fun leadImage(html: String, url: String): String? = Jsoup.parse(html.take(600_000), url)
+    .select("meta[property=og:image],meta[property=og:image:url],meta[property=og:image:secure_url],meta[name=twitter:image],meta[property=twitter:image],meta[name=twitter:image:src],link[rel=image_src]")
+    .firstNotNullOfOrNull { tag -> secure(tag.attr("content").ifBlank { tag.attr("href") }, url) }
+
+/** Failing that, the first picture in the page that looks like part of the story. */
+fun pagePicture(html: String, url: String): String? {
+    leadImage(html, url)?.let { return it }
+    val page = Jsoup.parse(html, url).body()
+    page.select("nav,footer,aside,[hidden],noscript").remove()
+    val scope = page.selectFirst("article") ?: page.selectFirst("main,[role=main]") ?: page.also { it.select("header").remove() }
+    return scope.select("img").asSequence().take(80).filter { img ->
+        val wide = img.dimension("width")
+        (wide == null || wide >= 200) && (img.dimension("height") ?: 200) >= 120 &&
+            !furniture.containsMatchIn(img.className() + " " + img.id() + " " + img.attr("alt") + " " + img.attr("src").substringAfterLast('/'))
+    }.mapNotNull { it.source(url) }.firstOrNull { !it.substringBefore('?').endsWith(".svg", true) && !it.substringBefore('?').endsWith(".gif", true) }
+}
 
 private val access = Regex(""""isAccessibleForFree\\?"\s*:\s*\\?"?(true|false)""", RegexOption.IGNORE_CASE)
 

@@ -7,7 +7,9 @@ import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import org.jsoup.Jsoup
 import java.io.IOException
@@ -58,13 +60,17 @@ class Shelf(app: Application) : AndroidViewModel(app) {
     }
 
     var section by mutableStateOf(Section.Inbox)
+    // One feed looked at for now, from its page in Feeds.
     var filter by mutableStateOf<String?>(null)
+    // Left out of the Inbox until chosen again. Holding these, not the chosen, lets new feeds show up by themselves.
+    private var hidden by mutableStateOf(prefs.getStringSet("hidden", null).orEmpty().toSet())
     var feeds by mutableStateOf<List<Feed>>(emptyList())
         private set
     var stories by mutableStateOf<List<Story>>(emptyList())
         private set
     val sources by derivedStateOf { feeds.associateBy { it.url } }
     val following by derivedStateOf { feeds.filter { it.followed } }
+    val shown by derivedStateOf { filter?.let(::setOf) ?: following.map { it.url }.filterNotTo(LinkedHashSet()) { it in hidden } }
     val byId by derivedStateOf { stories.associateBy { it.id } }
     val inbox by derivedStateOf { stories.filter { sources[it.feedUrl]?.followed == true } }
     var failed by mutableStateOf(setOf<String>())
@@ -85,15 +91,85 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         private set
     var feedRevision by mutableIntStateOf(0)
         private set
-    private val conversations = object : LinkedHashMap<String, Deferred<Discussion>>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Deferred<Discussion>>?) = size > 8
+    private class Talk(val call: Deferred<Discussion>, val since: Long)
+    private val conversations = object : LinkedHashMap<String, Talk>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Talk>?) = size > 8
     }
 
     // Survive closing the sheet or rotating the screen without repeating the API request.
-    suspend fun discussion(id: String): Discussion {
-        val call = conversations[id]?.takeUnless { it.isCancelled }
-            ?: viewModelScope.async(Dispatchers.IO) { readDiscussion(id) }.also { conversations[id] = it }
-        return call.await()
+    suspend fun discussion(id: String): Discussion = conversation(id).await()
+
+    // Asked for as soon as the story opens, so the replies are there by the time they are wanted.
+    private fun conversation(id: String, fresh: Boolean = false): Deferred<Discussion> {
+        val now = System.currentTimeMillis()
+        val known = conversations[id]?.takeUnless { it.call.isCancelled }
+        if (known != null && (!fresh || now - known.since < 600_000)) return known.call
+        val call = viewModelScope.async(Dispatchers.IO) { readDiscussion(id) }
+        if (known == null) conversations[id] = Talk(call, now)
+        // Replies we have beat an error message, so they stay until newer ones are here.
+        else {
+            conversations[id] = Talk(known.call, now)
+            viewModelScope.launch { if (runCatching { call.await() }.isSuccess) conversations[id] = Talk(call, now) }
+        }
+        return known?.call ?: call
+    }
+
+    /** The replies if they have already arrived. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun arrived(id: String): Discussion? = conversations[id]?.call
+        ?.takeIf { it.isCompleted && it.getCompletionExceptionOrNull() == null }?.getCompleted()
+
+    private val asked = mutableSetOf<String>()
+    private val unanswered = mutableSetOf<String>()
+    private val lookers = Semaphore(3)
+    private val doorbells = mutableMapOf<String, Mutex>()
+
+    fun wantsPicture(s: Story) = s.image == null && !s.looked && fromHackerNews(s) && canRequestArticle(s.link)
+
+    /**
+     * Asks the linked page for its picture, once. Waits its turn for as long as the caller does, so a row that
+     * scrolls away gives up its place. One request at a time per site, and three altogether.
+     */
+    suspend fun picture(s: Story) {
+        val site = host(s.link)
+        fun shut(where: String) = "noPicture:$where"
+        val now = System.currentTimeMillis()
+        fun welcome(link: String) =
+            maxOf(prefs.getLong(shut(host(link)), 0L), prefs.getLong(door(link), 0L)) <= now && !resting(link, now)
+        if (!welcome(s.link)) return
+        val bell = doorbells.getOrPut(site) { Mutex() }
+        bell.lock()
+        try { lookers.acquire() } catch (e: CancellationException) { bell.unlock(); throw e }
+        if (byId[s.id]?.let(::wantsPicture) != true || prefs.getLong(shut(site), 0L) > System.currentTimeMillis() || !asked.add(s.id)) {
+            lookers.release()
+            bell.unlock()
+            return
+        }
+        // From here on it belongs to the app: a page once asked for is worth finishing.
+        viewModelScope.launch {
+            try {
+                val found = try { withContext(Dispatchers.IO) { thumbnail(s.link, ::welcome) } } finally { lookers.release() }
+                keepPicture(s.id, found)
+            } catch (e: Exception) {
+                when {
+                    e is CancellationException -> throw e
+                    // Turned away: leave the whole site alone for a day.
+                    e is Refused && e.code in setOf(401, 403, 429, 451, 503) -> for (where in setOf(site, e.host.removePrefix("www.")))
+                        if (where.isNotEmpty()) prefs.edit { putLong(shut(where), System.currentTimeMillis() + 86_400_000L) }
+                    e is OffLimits || e is Unsafe || e is Refused && e.code < 500 -> keepPicture(s.id, null)
+                    // Trouble on the way or at their end: ask again after the next refresh.
+                    else -> unanswered += s.id
+                }
+            } finally {
+                withContext(NonCancellable) { delay(1500) }
+                bell.unlock()
+            }
+        }
+    }
+
+    private suspend fun keepPicture(id: String, found: String?) {
+        withContext(disk) { archive.looked(id, found) }
+        stories = stories.map { if (it.id == id) it.copy(image = it.image ?: found, looked = true) else it }
     }
 
     suspend fun social(): List<Coverage> {
@@ -179,6 +255,8 @@ class Shelf(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
+        asked -= unanswered
+        unanswered.clear()
         following.forEach { feed -> viewModelScope.launch { sync(feed) } }
     }
 
@@ -258,10 +336,23 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Chooses which followed feeds the Inbox shows. The others are still followed and kept up to date. */
+    fun choose(urls: Set<String>) {
+        filter = null
+        hide(following.map { it.url }.filterNotTo(HashSet()) { it in urls })
+    }
+
+    private fun hide(urls: Set<String>) {
+        if (urls == hidden) return
+        hidden = urls
+        prefs.edit { putStringSet("hidden", urls) }
+    }
+
     fun follow(feed: Feed) {
         val updated = feed.copy(followed = !feed.followed)
         feeds = feeds.map { if (it.url == updated.url) updated else it }
         if (!updated.followed && filter == updated.url) filter = null
+        hide(hidden - updated.url)
         viewModelScope.launch {
             withContext(disk) { archive.follow(updated) }
             if (updated.followed) {
@@ -318,6 +409,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
                 failed -= found
                 done()
                 if (toInbox) {
+                    hide(hidden - found)
                     filter = found
                     section = Section.Inbox
                 } else if (feed.followed) tell("You already follow ${feed.name}")
@@ -496,6 +588,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
             val updated = current.copy(readAt = now, openedAt = now)
             change(listOf(updated))
             threadId = thread
+            if (thread != null) conversation(thread, fresh = true)
             val shown = updated.copy(html = passing[s.id] ?: html)
             expanded = full || s.id in passing
             needsPage = false

@@ -78,7 +78,7 @@ private fun Root(vm: Shelf) {
             val feed = vm.sources.getValue(s.feedUrl)
             Reader(s, feed, vm.reading, vm.fetchingText == s.id, !vm.expanded && !s.preview && canRequestArticle(s.link),
                 needsPage = vm.needsPage, onText = { vm.use(s, it) },
-                threadId = vm.threadId, loadDiscussion = vm::discussion,
+                threadId = vm.threadId, loadDiscussion = vm::discussion, readyDiscussion = vm::arrived,
                 onExpand = { vm.expand(s) }, onClose = vm::close, onSave = { vm.save(s) },
                 onLike = { vm.like(s) }, onUnread = { vm.mark(listOf(s), false); vm.close() },
                 onReading = vm::format, onProgress = { vm.progress(s.id, it) }, onFollow = { vm.follow(feed) })

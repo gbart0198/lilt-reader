@@ -25,6 +25,8 @@ private fun publicTarget(url: okhttp3.HttpUrl) =
 
 private lateinit var budget: ReadBudget
 private object Manual
+/** Asked before following a redirect, which may lead somewhere with rules of its own. */
+private class Manners(val before: (String) -> Unit)
 
 private val client = OkHttpClient.Builder()
     .connectTimeout(7, TimeUnit.SECONDS)
@@ -41,12 +43,13 @@ private val client = OkHttpClient.Builder()
         // Validate every hop *before* connecting, including publisher image redirects.
         var request = chain.request()
         val manual = request.tag() === Manual
+        val manners = request.tag() as? Manners
         val visited = mutableSetOf<String>()
         val hosts = mutableSetOf<String>()
         while (true) {
             val host = request.url.host.trimEnd('.')
             if (!publicTarget(request.url) || socialHost(host) || !visited.add(request.url.toString()) ||
-                visited.size > (if (manual) 4 else 7)) throw IOException("Invalid HTTPS target")
+                visited.size > (if (manual) 4 else 7)) throw Unsafe()
             if (manual) {
                 if (!canRequestArticle(request.url.toString())) throw ReadDeclined("Open the original on this site.")
                 if (hosts.add(host)) budget.begin(host, System.currentTimeMillis())
@@ -64,6 +67,7 @@ private val client = OkHttpClient.Builder()
             response.close()
             val next = response.header("Location")?.let(request.url::resolve)
                 ?: throw IOException("Missing redirect location")
+            manners?.before?.invoke(next.toString())
             request = request.newBuilder().url(next).removeHeader("Authorization").build()
         }
         @Suppress("UNREACHABLE_CODE")
@@ -111,7 +115,9 @@ data class Page(val url: String, val text: String, val etag: String = "", val mo
 class FullText(val html: String, val image: String?, val keep: Boolean)
 class Unchanged : IOException("Not modified")
 class OffLimits : IOException("This site asks apps not to read this page")
-class Refused(val code: Int) : IOException("Publisher returned $code")
+/** An address Lilt never follows, however often it is asked. */
+class Unsafe : IOException("Invalid HTTPS target")
+class Refused(val code: Int, val host: String = "") : IOException("Publisher returned $code")
 
 private fun fetch(url: String, manual: Boolean = false, known: Scout? = null): Page {
     val request = Request.Builder().url(normalize(url))
@@ -147,6 +153,52 @@ private fun fetch(url: String, manual: Boolean = false, known: Scout? = null): P
 }
 
 fun manualRead(url: String) = fetch(url, true)
+/** Whether a site asked for a break the last time it was read. */
+fun resting(link: String, now: Long) = link.toHttpUrlOrNull()?.let { budget.until(it.host.trimEnd('.')) - now > 60_000L } == true
+
+private val hasty by lazy { client.newBuilder().callTimeout(3, TimeUnit.SECONDS).build() }
+/** For what is nice to have but not worth waiting for. */
+internal fun readQuickly(url: String): String =
+    hasty.newCall(Request.Builder().url(normalize(url)).header("User-Agent", "Lilt/1.1 (Android; RSS reader)").build()).execute().use {
+        if (!it.isSuccessful) throw Refused(it.code)
+        it.body.source().run { request(64 * 1024L); buffer.readUtf8() }
+    }
+
+/**
+ * The picture a page offers for links to it. Reads no further than the page's head when it is named there,
+ * and never more than half a megabyte. Null when there is none, or the site doesn't want to be asked.
+ */
+fun thumbnail(link: String, welcome: (String) -> Boolean = { true }): String? {
+    checkRobots(link)
+    val manners = Manners { next ->
+        if (next.toHttpUrlOrNull()?.let(::publicTarget) != true) throw Unsafe()
+        if (!welcome(next)) throw IOException("Resting for now")
+        checkRobots(next)
+    }
+    val request = Request.Builder().url(normalize(link)).header("User-Agent", "Lilt/1.1 (Android; RSS reader)")
+        .header("Accept", "text/html,application/xhtml+xml").tag(manners).build()
+    client.newCall(request).execute().use { result ->
+        if (!result.isSuccessful) throw Refused(result.code, result.request.url.host)
+        val media = result.body.contentType()
+        if (media != null && media.subtype !in setOf("html", "xhtml+xml")) return null
+        val charset = media?.charset() ?: Charsets.UTF_8
+        val source = result.body.source()
+        val bytes = Buffer()
+        val address = result.request.url.toString()
+        var head = false
+        while (bytes.size < 512 * 1024) {
+            if (source.read(bytes, 16_384) == -1L) break
+            if (!head) {
+                val text = bytes.snapshot().string(charset)
+                if (text.contains("</head", true)) {
+                    head = true
+                    leadImage(text, address)?.let { return it }
+                }
+            }
+        }
+        return pagePicture(bytes.readString(charset), address)
+    }
+}
 
 /** Asks a feed again, throwing [Unchanged] if it has nothing new. */
 fun revisit(known: Scout): Pair<Parsed, Page> {
