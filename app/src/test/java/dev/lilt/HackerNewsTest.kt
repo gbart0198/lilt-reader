@@ -26,6 +26,26 @@ class HackerNewsTest {
         assertFalse(fromHackerNews(story("https://example.org/hnrss.org")))
     }
 
+    @Test fun onlyBigStoriesReachTheInbox() {
+        fun story(feed: String, points: Int) = Story("1", feed, "T", "https://example.org/a", points = points)
+        assertFalse(belongsInInbox(story(HACKER_NEWS, 299)))
+        assertTrue(belongsInInbox(story(HACKER_NEWS, 300)))
+        assertFalse(belongsInInbox(story(HACKER_NEWS_OWN, 0)))
+        assertTrue(belongsInInbox(story("https://example.org/feed", 0)))
+        assertEquals("https://hnrss.org/newest?points=300", inboxAddress(HACKER_NEWS))
+        assertEquals("https://example.org/feed", inboxAddress("https://example.org/feed"))
+        assertTrue(catalog.any { it.url == HACKER_NEWS })
+    }
+
+    @Test fun readsVotesEvenBelowALongQuestion() {
+        val long = "Points: 9 are made here. " + "words ".repeat(200)
+        fun feed(body: String) = """<rss version="2.0"><channel><title>HN</title><item><title>T</title><description><![CDATA[$body]]></description>
+            <link>https://news.ycombinator.com/item?id=5</link><comments>https://news.ycombinator.com/item?id=5</comments></item></channel></rss>"""
+        fun read(body: String) = parseFeed(feed(body), HACKER_NEWS, 0L).stories.single().points
+        assertEquals(353, read("<p>$long</p><hr><p>Points: 353</p>\n<p># Comments: 93</p>"))
+        assertEquals(0, read("<p>No votes</p>"))
+    }
+
     private val page = "https://example.org/a/b"
     @Test fun prefersThePictureMadeForLinks() {
         assertEquals("https://example.org/card.png", pagePicture("""<head><meta property="og:image" content="/card.png"></head><body><img src="/x.jpg"></body>""", page))

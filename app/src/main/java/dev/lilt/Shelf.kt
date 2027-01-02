@@ -72,7 +72,7 @@ class Shelf(app: Application) : AndroidViewModel(app) {
     val following by derivedStateOf { feeds.filter { it.followed } }
     val shown by derivedStateOf { filter?.let(::setOf) ?: following.map { it.url }.filterNotTo(LinkedHashSet()) { it in hidden } }
     val byId by derivedStateOf { stories.associateBy { it.id } }
-    val inbox by derivedStateOf { stories.filter { sources[it.feedUrl]?.followed == true } }
+    val inbox by derivedStateOf { stories.filter { sources[it.feedUrl]?.followed == true && belongsInInbox(it) } }
     var failed by mutableStateOf(setOf<String>())
         private set
     var fetching by mutableStateOf(setOf<String>())
@@ -270,11 +270,16 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         fun paused() = isSubstack(feed.url) && System.currentTimeMillis() < substackPause
         if (feed.url in fetching || paused()) return true
         fetching += feed.url
+        var address = feed.url
         try {
-            val known = scouts[feed.url] ?: Scout(feed.url)
+            val known = (scouts[feed.url] ?: Scout(feed.url)).let {
+                // Asked at one of two addresses, and neither knows what the other last said.
+                if (inboxAddress(feed.url) != feed.url) it.copy(etag = "", modified = "") else it
+            }
             val (parsed, page) = requests.withPermit {
                 if (paused()) return true
-                withContext(Dispatchers.IO) { revisit(known) }
+                address = if (sources[feed.url]?.followed == true) inboxAddress(feed.url) else feed.url
+                withContext(Dispatchers.IO) { revisit(known, address) }
             }
             val followed = sources[feed.url]?.followed == true
             withContext(disk) {
@@ -298,6 +303,8 @@ class Shelf(app: Application) : AndroidViewModel(app) {
         } finally {
             fetching -= feed.url
         }
+        // Followed while it was being read for Discover.
+        if (sources[feed.url]?.followed == true && address != inboxAddress(feed.url)) return sync(feed, showNow)
         return true
     }
 
@@ -412,6 +419,8 @@ class Shelf(app: Application) : AndroidViewModel(app) {
                     hide(hidden - found)
                     filter = found
                     section = Section.Inbox
+                    // What was just read is its everyday list, not the one followers get.
+                    if (inboxAddress(found) != found) viewModelScope.launch { sync(feed) }
                 } else if (feed.followed) tell("You already follow ${feed.name}")
                 else {
                     offer(feed, true)

@@ -201,9 +201,9 @@ fun thumbnail(link: String, welcome: (String) -> Boolean = { true }): String? {
 }
 
 /** Asks a feed again, throwing [Unchanged] if it has nothing new. */
-fun revisit(known: Scout): Pair<Parsed, Page> {
+fun revisit(known: Scout, address: String = known.url): Pair<Parsed, Page> {
     if (isPage(known.url)) checkRobots(known.url)
-    val page = fetch(known.url, known = known)
+    val page = fetch(address, known = known)
     // The list may have moved somewhere with other rules.
     if (isPage(known.url) && page.url != normalize(known.url)) checkRobots(page.url)
     return read(page.text, known.url) to page.copy(text = "")

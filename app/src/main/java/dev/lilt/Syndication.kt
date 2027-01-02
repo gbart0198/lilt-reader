@@ -332,6 +332,7 @@ fun parseFeed(xml: String, url: String, now: Long): Parsed {
             id = digest(url, key.ifBlank { link.ifBlank { "$title\n$published\n$summary" } }),
             feedUrl = url, title = title.ifBlank { name }, link = link, summary = summary,
             html = fragment + thread, image = image, published = published,
+            points = if (comments != null) votes(short?.text.orEmpty()) else 0,
             author = item.authorName().ifBlank { defaultAuthor },
             tags = item.children().filter { it.tagName().substringAfter(':') == "category" }
                 .map { it.attr("label").ifBlank { it.attr("term") }.ifBlank { it.plain() }.replace('\n', ' ').trim().take(60) }

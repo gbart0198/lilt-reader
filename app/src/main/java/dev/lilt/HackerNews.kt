@@ -124,6 +124,20 @@ suspend fun readDiscussion(id: String): Discussion = coroutineScope {
     parseDiscussion(page.text, id, order.await())
 }
 
+const val HACKER_NEWS = "https://hnrss.org/frontpage"
+const val HACKER_NEWS_OWN = "https://news.ycombinator.com/rss"
+/** The front page has more stories a day than the rest of an inbox. Followed, it brings only those with this many votes. */
+const val BIG_STORY = 300
+
+private val voted = Regex("""Points: (\d{1,6})\s+# Comments: \d""")
+/** The feed writes these below the story. Whatever the story itself says of points doesn't count. */
+fun votes(text: String): Int = voted.findAll(text).lastOrNull()?.groupValues?.get(1)?.toInt() ?: 0
+
+private fun isFrontPage(url: String) = url == HACKER_NEWS || url == HACKER_NEWS_OWN
+/** Where to ask for a followed feed's stories. */
+fun inboxAddress(url: String) = if (isFrontPage(url)) "https://hnrss.org/newest?points=$BIG_STORY" else url
+fun belongsInInbox(s: Story) = !isFrontPage(s.feedUrl) || s.points >= BIG_STORY
+
 /** A story whose feed only points at a page and at the talk about it. */
 fun fromHackerNews(s: Story) = s.feedUrl.substringAfter("://").substringBefore('/').let { it == "hnrss.org" || it == "news.ycombinator.com" } ||
     s.summary.startsWith("Discussion on Hacker News")

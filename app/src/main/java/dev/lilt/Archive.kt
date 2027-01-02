@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.database.sqlite.transaction
 
 // Writes are serialized by Shelf. Read-only coverage scans use their own cursor off the UI thread.
-class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 5) {
+class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 6) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE feeds(url TEXT PRIMARY KEY, name TEXT, topic TEXT, followed INTEGER)")
         db.execSQL("""CREATE TABLE stories(
@@ -16,7 +16,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 5) 
             readAt INTEGER DEFAULT 0, saved INTEGER DEFAULT 0, dismissed INTEGER DEFAULT 0,
             progress REAL DEFAULT 0, expanded INTEGER DEFAULT 0, liked INTEGER DEFAULT 0,
             openedAt INTEGER DEFAULT 0, seenAt INTEGER DEFAULT 0, feedCopy TEXT,
-            reactedAt INTEGER DEFAULT 0, tags TEXT, looked INTEGER DEFAULT 0
+            reactedAt INTEGER DEFAULT 0, tags TEXT, looked INTEGER DEFAULT 0, points INTEGER DEFAULT 0
         )""")
         db.execSQL("CREATE INDEX byfeed ON stories(feed, fetched DESC)")
         createScouts(db)
@@ -39,6 +39,13 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 5) 
             db.execSQL("INSERT INTO scouts(url, checkedAt) SELECT DISTINCT feed, 1 FROM stories")
         }
         if (oldVersion < 5) db.execSQL("ALTER TABLE stories ADD COLUMN looked INTEGER DEFAULT 0")
+        if (oldVersion < 6) {
+            db.execSQL("ALTER TABLE stories ADD COLUMN points INTEGER DEFAULT 0")
+            val votes = db.rawQuery("SELECT id, summary FROM stories WHERE feed=?", arrayOf(HACKER_NEWS)).use {
+                buildMap { while (it.moveToNext()) put(it.getString(0), votes(it.getString(1).orEmpty())) }
+            }
+            for ((id, points) in votes) if (points > 0) db.execSQL("UPDATE stories SET points=? WHERE id=?", arrayOf<Any>(points, id))
+        }
     }
 
     fun feeds(): List<Feed> {
@@ -98,7 +105,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 5) 
 
     private fun read(where: String, vararg args: String): List<Story> = buildList {
         readableDatabase.rawQuery("""SELECT id,feed,title,link,summary,image,author,published,
-            readAt,saved,dismissed,progress,liked,openedAt,seenAt,reactedAt,tags,looked FROM stories $where""", args).use {
+            readAt,saved,dismissed,progress,liked,openedAt,seenAt,reactedAt,tags,looked,points FROM stories $where""", args).use {
             while (it.moveToNext()) add(Story(
                 id = it.getString(0), feedUrl = it.getString(1), title = it.getString(2),
                 link = it.getString(3), summary = it.getString(4), image = it.getString(5),
@@ -106,7 +113,8 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 5) 
                 saved = it.getInt(9) == 1, dismissed = it.getInt(10) == 1, progress = it.getFloat(11),
                 liked = it.getInt(12) == 1, openedAt = it.getLong(13), seenAt = it.getLong(14),
                 reactedAt = it.getLong(15), tags = it.getString(16).orEmpty(),
-                looked = it.getInt(17) == 1
+                looked = it.getInt(17) == 1,
+                points = it.getInt(18)
             ))
         }
     }
@@ -188,6 +196,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 5) 
                     put("image", s.image)
                     put("author", s.author)
                     put("tags", s.tags)
+                    put("points", s.points)
                     put("published", s.published.takeIf { it in 1..(now + 86_400_000) } ?: if (i < news) now else 0L)
                     put("fetched", now)
                     put("html", s.html)
@@ -197,6 +206,7 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "lilt.db", null, 5) 
                     record.remove("html")
                     if (s.published == 0L) record.remove("published")
                     if (s.image == null) record.remove("image")
+                    if (s.points == 0) record.remove("points")
                     update("stories", record, "id=?", arrayOf(s.id))
                     execSQL("""UPDATE stories SET html=CASE WHEN expanded=0 THEN ? ELSE html END,
                         feedCopy=CASE WHEN expanded=1 THEN ? ELSE NULL END WHERE id=?""",

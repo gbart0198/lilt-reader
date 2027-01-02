@@ -24,7 +24,9 @@ data class Story(
     // The publisher's own categories, one per line.
     val tags: String = "",
     // Whether the linked page was already asked for a picture, found or not.
-    val looked: Boolean = false
+    val looked: Boolean = false,
+    // Votes on Hacker News, when last heard.
+    val points: Int = 0
 )
 
 data class Parsed(val name: String, val stories: List<Story>, val substack: Boolean = false)
